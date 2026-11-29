@@ -1,0 +1,39 @@
+{
+ "sumber": "OpenStreetMap lewat Overpass API (ODbL)",
+ "bbox": [
+  106.35,
+  -6.85,
+  107.25,
+  -5.95
+ ],
+ "ditarik": "2026-11-30",
+ "jumlah": 42194,
+ "per_kategori": {
+  "apotek": 640,
+  "atm": 4018,
+  "bermain": 202,
+  "bimbel": 43,
+  "gereja": 852,
+  "gym": 93,
+  "kampus": 594,
+  "klenteng": 50,
+  "klinik": 2318,
+  "kolam_renang": 140,
+  "masjid": 9005,
+  "minimarket": 2890,
+  "olahraga": 5563,
+  "pasar": 455,
+  "paud": 2612,
+  "pesantren": 102,
+  "pos": 453,
+  "pura": 33,
+  "rs": 687,
+  "sd": 4725,
+  "sekolah": 2020,
+  "sma": 1108,
+  "smp": 1896,
+  "spbu": 988,
+  "supermarket": 507,
+  "vihara": 200
+ }
+}

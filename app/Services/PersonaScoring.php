@@ -87,7 +87,8 @@ class PersonaScoring
         'investor' => [
             'zona' => [null, null, 'zona RDTR'],
             'kdb_klb' => [null, null, 'KDB/KLB'],
-            'proyek' => ['proyek', "{f}jenis IN ('proyek', 'stasiun_rencana')", 'proyek infrastruktur'],
+            // Hanya yang memberi akses dalam ~10 tahun: stasiun rencana dan tol bertarget <= 2035 (rencana JUTPI3 2045 tidak).
+            'proyek' => ['proyek', "({f}jenis = 'stasiun_rencana' OR ({f}jenis = 'proyek' AND {f}atribut->>'moda' = 'tol')) AND {f}tahun <= 2035", 'proyek infrastruktur'],
         ],
     ];
 

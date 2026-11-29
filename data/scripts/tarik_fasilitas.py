@@ -23,20 +23,22 @@ import urllib.parse
 import urllib.request
 
 UA = 'NalarRuang/0.1 (proyek mahasiswa IPB University)'
-OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter']
+OVERPASS = ['https://overpass-api.de/api/interpreter']   # mirror kumi/private.coffee mati saat ditarik (29 Nov 2026)
 CACHE = 'storage/app/tarik/fasilitas'   # hasil per kotak; hapus foldernya untuk menarik ulang
 KELUAR = 'data/geojson/fasilitas'
 BBOX = (106.35, -6.85, 107.25, -5.95)   # barat, selatan, timur, utara (sama dengan tarik_osm_tambahan.py)
 BAGI = 6
 
-KUERI = """[out:json][timeout:240];
-(
-  nwr["amenity"~"^(kindergarten|childcare|school|university|college|prep_school|place_of_worship|marketplace|atm|bank|post_office|hospital|clinic|doctors|pharmacy|fuel)$"]({s},{w},{n},{e});
-  nwr["shop"~"^(supermarket|convenience|chemist)$"]({s},{w},{n},{e});
-  nwr["leisure"~"^(playground|fitness_centre|sports_centre|stadium|swimming_pool|pitch)$"]({s},{w},{n},{e});
-  nwr["healthcare"~"^(centre|clinic|hospital|pharmacy)$"]({s},{w},{n},{e});
-);
-out center tags qt;"""
+# Dipecah per kelompok tag agar tiap kueri ringan (server publik sering 502 untuk kueri gabungan yang berat).
+BAGIAN = [
+    'nwr["amenity"~"^(kindergarten|childcare|school|university|college|prep_school|place_of_worship)$"]({s},{w},{n},{e});',
+    'nwr["amenity"~"^(marketplace|atm|bank|post_office|hospital|clinic|doctors|pharmacy|fuel)$"]({s},{w},{n},{e});'
+    ' nwr["healthcare"~"^(centre|clinic|hospital|pharmacy)$"]({s},{w},{n},{e});',
+    'nwr["shop"~"^(supermarket|convenience|chemist)$"]({s},{w},{n},{e});'
+    ' nwr["leisure"~"^(playground|fitness_centre|sports_centre|stadium|swimming_pool|pitch)$"]({s},{w},{n},{e});',
+]
+KUERI = '[out:json][timeout:180];({isi});out center tags qt;'
+
 
 AGAMA = {'muslim': 'masjid', 'christian': 'gereja', 'hindu': 'pura', 'buddhist': 'vihara', 'confucian': 'klenteng', 'taoist': 'klenteng'}
 
@@ -104,25 +106,36 @@ def kategori(t: dict):
 
 
 def kueri(s, w, n, e):
-    berkas = os.path.join(CACHE, f'{s}_{w}_{n}_{e}.json')
+    lama = os.path.join(CACHE, f'{s}_{w}_{n}_{e}.json')   # tarikan gabungan sebelumnya
+    if os.path.exists(lama):
+        with open(lama, encoding='utf8') as f:
+            return json.load(f)
+    semua = []
+    for k, isi in enumerate(BAGIAN):
+        semua += kueri_bagian(s, w, n, e, k, isi)
+    return semua
+
+
+def kueri_bagian(s, w, n, e, k, isi):
+    berkas = os.path.join(CACHE, f'{s}_{w}_{n}_{e}_{k}.json')
     if os.path.exists(berkas):
         with open(berkas, encoding='utf8') as f:
             return json.load(f)
-    data = urllib.parse.urlencode({'data': KUERI.format(s=s, w=w, n=n, e=e)}).encode()
-    for coba in range(9):
+    data = urllib.parse.urlencode({'data': KUERI.format(isi=isi.format(s=s, w=w, n=n, e=e))}).encode()
+    for coba in range(12):
         url = OVERPASS[coba % len(OVERPASS)]
         try:
             req = urllib.request.Request(url, data=data, headers={'User-Agent': UA})
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with urllib.request.urlopen(req, timeout=240) as r:
                 el = json.load(r)['elements']
             os.makedirs(CACHE, exist_ok=True)
             with open(berkas, 'w', encoding='utf8') as f:
                 json.dump(el, f)
             return el
-        except Exception as ex:  # noqa: BLE001 - server publik sering sibuk; coba server lain
-            print(f'  gagal di {url} ({ex}), coba lagi {coba + 1}/9')
-            time.sleep(15 * (coba // len(OVERPASS) + 1))
-    raise RuntimeError(f'Overpass gagal untuk kotak {s},{w},{n},{e}')
+        except Exception as ex:  # noqa: BLE001 - server publik sering sibuk; tunggu lalu coba lagi
+            print(f'  gagal bagian {k} ({ex}), coba lagi {coba + 1}/12', flush=True)
+            time.sleep(min(120, 20 * (coba + 1)))
+    raise RuntimeError(f'Overpass gagal untuk kotak {s},{w},{n},{e} bagian {k}')
 
 
 def main():
