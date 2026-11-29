@@ -19,20 +19,28 @@ type SearchBarProps = {
     onToggleCommute: () => void;
     filterTerbuka: boolean;
     onToggleFilter: () => void;
+    lahan: boolean;
+    onToggleLahan: () => void;
 };
 
-export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute, onToggleCommute, filterTerbuka, onToggleFilter }: SearchBarProps) {
+/**
+ * Urutan bilah (evaluasi tim 29 Nov 2026): ikon cari, kolom teks selebar placeholder (tidak terpotong),
+ * saklar Tempat/Persona, filter | simulator rute, Uji Lahan.
+ */
+export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute, onToggleCommute, filterTerbuka, onToggleFilter, lahan, onToggleLahan }: SearchBarProps) {
     const { t } = useBahasa();
     const kirim = (e: FormEvent) => {
         e.preventDefault();
         if (nilai.trim()) onCari(nilai.trim());
     };
+    const placeholder = mode === 'lokasi' ? t('Cari nama tempat atau daerah...', 'Search a place or area...') : t('Cari kawasan ideal untukmu...', 'Find areas that suit you...');
     return (
         <form className="nr-search nr-float" role="search" onSubmit={kirim} data-tur="cari">
             <Ikon name={memuat ? 'loader-circle' : 'search'} size={16} className={memuat ? 'nr-spin' : undefined} />
             <input
                 className="nr-search__input"
-                placeholder={mode === 'lokasi' ? t('Cari nama tempat atau daerah...', 'Search a place or area...') : t('Cari kawasan ideal untukmu...', 'Find areas that suit you...')}
+                placeholder={placeholder}
+                style={{ width: `${Math.max(placeholder.length, nilai.length) + 1}ch` }}
                 value={nilai}
                 onChange={(e) => onUbah(e.target.value)}
                 aria-label={mode === 'lokasi' ? t('Cari lokasi', 'Search a location') : t('Cari rekomendasi kawasan hunian', 'Search residential area recommendations')}
@@ -41,36 +49,39 @@ export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute
                 aria-autocomplete="list"
                 disabled={commute}
             />
+            <span className="nr-search__mode" role="group" aria-label={t('Mode pencarian', 'Search mode')} data-tur="mode">
+                <button
+                    type="button"
+                    className="nr-search__opsi"
+                    aria-pressed={mode === 'lokasi'}
+                    aria-label={t('Cari lokasi saja', 'Search locations only')}
+                    title={t('Cari lokasi: tampilkan tempat atau daerah yang kamu ketik', 'Location search: show the place or area you type')}
+                    onClick={() => onMode('lokasi')}
+                >
+                    <Ikon name="map-pin" size={15} strokeWidth={2.4} />
+                    <span className="nr-search__opsi-teks">{t('Tempat', 'Place')}</span>
+                </button>
+                <button
+                    type="button"
+                    className="nr-search__opsi"
+                    aria-pressed={mode === 'rekomendasi'}
+                    aria-label={t('Cari rekomendasi sesuai persona', 'Search persona-based recommendations')}
+                    title={t('Rekomendasi: Top 3 kawasan yang cocok dengan persona', 'Recommendations: Top 3 areas matching your persona')}
+                    onClick={() => onMode('rekomendasi')}
+                >
+                    <Ikon name="star" size={15} strokeWidth={2.4} />
+                    <span className="nr-search__opsi-teks">Persona</span>
+                </button>
+            </span>
+            <button type="button" data-tur="filter" className="nr-search__btn" aria-pressed={filterTerbuka} aria-label={t('Pilih kota dan persona', 'Choose city and persona')} title={t('Pilih kota dan persona', 'Choose city and persona')} onClick={onToggleFilter}>
+                <Ikon name="sliders-horizontal" size={16} />
+            </button>
             <span className="nr-search__tools">
-                <span className="nr-search__mode" role="group" aria-label={t('Mode pencarian', 'Search mode')} data-tur="mode">
-                    <button
-                        type="button"
-                        className="nr-search__btn"
-                        aria-pressed={mode === 'lokasi'}
-                        aria-label={t('Cari lokasi saja', 'Search locations only')}
-                        title={t('Cari lokasi: tampilkan tempat atau daerah yang kamu ketik', 'Location search: show the place or area you type')}
-                        onClick={() => onMode('lokasi')}
-                    >
-                        <Ikon name="map-pin" size={16} />
-                    </button>
-                    <button
-                        type="button"
-                        className="nr-search__btn"
-                        aria-pressed={mode === 'rekomendasi'}
-                        aria-label={t('Cari rekomendasi sesuai persona', 'Search persona-based recommendations')}
-                        title={t('Rekomendasi: Top 3 kawasan yang cocok dengan persona', 'Recommendations: Top 3 areas matching your persona')}
-                        onClick={() => onMode('rekomendasi')}
-                    >
-                        <Ikon name="star" size={16} />
-                    </button>
-                </span>
-                {(
-                    <button type="button" data-tur="filter" className="nr-search__btn" aria-pressed={filterTerbuka} aria-label={t('Pilih kota dan persona', 'Choose city and persona')} title={t('Pilih kota dan persona', 'Choose city and persona')} onClick={onToggleFilter}>
-                        <Ikon name="sliders-horizontal" size={16} />
-                    </button>
-                )}
-                <button type="button" data-tur="rute" className="nr-search__btn" aria-pressed={commute} aria-label={t('Beralih ke Commute Simulator', 'Switch to Commute Simulator')} title="Commute Simulator" onClick={onToggleCommute}>
+                <button type="button" data-tur="rute" className="nr-search__btn" aria-pressed={commute} aria-label={t('Beralih ke Simulator Rute', 'Switch to Route Simulator')} title={t('Simulator Rute', 'Route Simulator')} onClick={onToggleCommute}>
                     <Ikon name="send" size={16} />
+                </button>
+                <button type="button" data-tur="lahan" className="nr-search__btn" aria-pressed={lahan} aria-label={t('Uji Lahan', 'Site Test')} title={t('Uji Lahan: gambar lahan dan hitung kapasitasnya', 'Site Test: draw a site and estimate its capacity')} onClick={onToggleLahan}>
+                    <Ikon name="scan" size={16} />
                 </button>
             </span>
         </form>

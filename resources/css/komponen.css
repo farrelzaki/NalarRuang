@@ -25,18 +25,22 @@ input { font: inherit; }
 .nr-wordmark i { font-family: var(--font-fraunces); font-style: italic; font-weight: 700; font-variation-settings: "SOFT" 0, "WONK" 1; }
 
 /* Search bar */
-.nr-search { display: flex; align-items: center; width: 360px; max-width: 100%; height: 48px; padding: 0 8px 0 16.8px; border-radius: var(--radius-md); box-shadow: var(--shadow-lg); color: var(--ink-60); }
-.nr-search__input { flex: 1; min-width: 0; margin-left: 12px; border: 0; background: transparent; font: 400 13px/16px var(--font-sans); color: var(--navy-900); outline: none; }
-.nr-search__input::placeholder { color: var(--ink-40); }
-.nr-search__tools { display: flex; align-items: center; gap: 4px; margin-left: 8px; padding-left: 12.8px; border-left: 0.8px solid var(--line); }
-.nr-search__btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 6px; border-radius: var(--radius-md); color: var(--ink-60); }
+.nr-search { display: flex; align-items: center; gap: 6px; width: auto; max-width: 100%; height: 48px; padding: 0 8px 0 16.8px; border-radius: var(--radius-md); box-shadow: var(--shadow-lg); color: var(--ink-60); }
+/* Lebar kolom mengikuti panjang placeholder (satuan ch) agar teks tidak terpotong; di layar sempit boleh menyusut. */
+.nr-search__input { flex: 0 1 auto; min-width: 0; margin: 0 4px 0 6px; border: 0; background: transparent; font: 400 13px/16px var(--font-sans); color: var(--navy-900); outline: none; text-overflow: ellipsis; }
+.nr-search__input::placeholder { color: var(--ink-50); }
+/* Garis pemisah setelah filter: [filter] | [rute] [Uji Lahan]. */
+.nr-search__tools { display: flex; align-items: center; gap: 4px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--line); }
+.nr-search__btn { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 7px; border-radius: var(--radius-md); color: var(--ink-60); }
 .nr-search__btn:hover { background: var(--ink-05); }
 .nr-linkcaps:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .nr-search__btn[aria-pressed="true"] { background: var(--navy-900); color: var(--white); }
-/* Switch mode pencarian (T-060): ikon lokasi = cari tempat, ikon bintang = rekomendasi persona. */
-.nr-search__mode { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--ink-05); }
-.nr-search__mode .nr-search__btn { width: 26px; height: 24px; padding: 4px; }
-.nr-search__mode .nr-search__btn:hover:not([aria-pressed="true"]) { background: var(--white); }
+/* Saklar mode pencarian (T-060), dipertebal: Tempat = cari lokasi, Persona = rekomendasi Top 3. */
+.nr-search__mode { display: inline-flex; flex: none; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--ink-08); }
+.nr-search__opsi { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 9px; font: 700 11px/1 var(--font-sans); letter-spacing: 0.02em; color: var(--ink-70); white-space: nowrap; }
+.nr-search__opsi:hover:not([aria-pressed="true"]) { background: var(--white); color: var(--navy-900); }
+.nr-search__opsi[aria-pressed="true"] { background: var(--navy-900); color: var(--white); box-shadow: var(--shadow-sm); }
+@media (max-width: 640px) { .nr-search__opsi { padding: 0 8px; } .nr-search__opsi-teks { display: none; } }
 
 /* Panel Top 3 */
 .nr-top3 { width: 360px; max-width: 100%; border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); overflow: hidden; }
@@ -415,7 +419,7 @@ input { font: inherit; }
 .nr-drawer__close { display: grid; place-items: center; padding: 6px; border-radius: var(--radius-pill); color: var(--ink-60); }
 .nr-drawer__close:hover { background: var(--ink-05); }
 .nr-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 0.8px solid var(--line); }
-.nr-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 0 6.4px; border-bottom: 1.6px solid transparent; margin-bottom: -0.8px; font: 400 16px/24px var(--font-sans); color: var(--ink-40); }
+.nr-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 0 6.4px; border-bottom: 1.6px solid transparent; margin-bottom: -0.8px; font: 400 14px/24px var(--font-sans); color: var(--ink-40); }
 .nr-tab[aria-selected="true"] { color: var(--navy-900); border-bottom-color: var(--navy-900); }
 .nr-drawer__body { flex: 1; overflow-y: auto; background: var(--white); padding: 19px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 .nr-drawer__heading { margin: 0; font: 400 14px/13.44px var(--font-fraunces); font-variation-settings: "SOFT" 0, "WONK" 1; color: var(--navy-900); }
@@ -577,14 +581,6 @@ input { font: inherit; }
 .ed-try__btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: var(--radius-pill); background: var(--white); color: var(--navy-ink); font: 700 12px/16px var(--font-sans); letter-spacing: 1.2px; text-transform: uppercase; text-decoration: none; }
 .ed-try__btn:hover { background: var(--cream-100); }
 /* ---------- Uji Lahan (FR-23) ---------- */
-.nr-lahan-tombol {
-    width: 48px; height: 48px; flex-shrink: 0; display: grid; place-items: center;
-    background: var(--white); color: var(--navy-900); border: 1px solid var(--line);
-    border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
-    transition: background-color 140ms ease-out, color 140ms ease-out;
-}
-.nr-lahan-tombol:hover { background: var(--ink-05); }
-.nr-lahan-tombol[aria-pressed="true"] { background: var(--navy-900); color: var(--white); }
 .nr-lahan { gap: 18px; }
 .nr-lahan__alat { display: flex; gap: 8px; align-items: stretch; }
 .nr-lahan__mode { flex: 1; grid-template-columns: repeat(2, 1fr); }

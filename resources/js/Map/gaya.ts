@@ -139,3 +139,18 @@ export function gayaRdtr(zona?: string): PathOptions {
 
 /** Jangkauan waktu tempuh titik (isochrone, T-056): biru, beda dari seleksi wilayah navy. */
 export const isochrone = { color: '#2563eb', weight: 2.25, opacity: 0.9, fillColor: '#3b82f6', fillOpacity: 0.2 };
+
+/** Biru air dan sungai yang tegas (evaluasi tim 29 Nov 2026): positron bawaan nyaris abu-abu. */
+export const BIRU_AIR = '#9fcdee';
+export const BIRU_SUNGAI = '#4a9be0';
+
+/** Mewarnai badan air dan sungai pada peta gaya OpenFreeMap (MapLibre utama maupun peta dasar Leaflet). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function biruinAir(m: any) {
+    if (m?.getLayer?.('water')) m.setPaintProperty('water', 'fill-color', BIRU_AIR);
+    if (m?.getLayer?.('waterway')) {
+        m.setPaintProperty('waterway', 'line-color', BIRU_SUNGAI);
+        m.setPaintProperty('waterway', 'line-width', ['interpolate', ['exponential', 1.4], ['zoom'], 8, 0.8, 12, 1.6, 16, 4, 18, 8]);
+        m.setPaintProperty('waterway', 'line-opacity', 1);
+    }
+}

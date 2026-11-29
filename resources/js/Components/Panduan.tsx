@@ -126,25 +126,63 @@ const LANGKAH: Langkah[] = [
     {
         target: 'rute',
         ikon: 'send',
-        judul: ['Simulasi perjalanan', 'Commute simulator'],
+        judul: ['Simulator Rute', 'Route Simulator'],
         isi: [
             'Bandingkan waktu dan biaya mobil dengan transportasi umum dari titik A ke B, lengkap dengan opsi tol dan ganjil-genap.',
             'Compare travel time and cost by car and public transport from A to B, with toll and odd-even options.',
         ],
         syarat: 'klik',
-        tugas: ['Klik tombol Commute Simulator yang menyala.', 'Click the highlighted Commute Simulator button.'],
+        tugas: ['Klik tombol Simulator Rute yang menyala.', 'Click the highlighted Route Simulator button.'],
         berhasil: ['Simulator terbuka. Klik peta untuk menaruh titik A dan B.', 'The simulator is open. Click the map to place points A and B.'],
+    },
+    {
+        target: 'lahan',
+        ikon: 'scan',
+        judul: ['Uji Lahan', 'Site Test'],
+        isi: [
+            'Gambar batas lahan di peta, lalu NalarRuang menghitung kapasitas bangunan, kavling, dan aturan zonanya.',
+            'Draw a site boundary on the map and NalarRuang estimates building capacity, plots, and zoning rules.',
+        ],
+        syarat: 'klik',
+        tugas: ['Klik tombol Uji Lahan yang menyala.', 'Click the highlighted Site Test button.'],
+        berhasil: ['Uji Lahan terbuka. Pilih cara menggambar di panel kiri.', 'Site Test is open. Choose a drawing method in the left panel.'],
     },
     {
         target: 'menu',
         ikon: 'menu',
         judul: ['Menu, legenda, dan bahasa', 'Menu, legend, and language'],
         isi: [
-            'Legenda peta, ubah persona, ganti bahasa, dan buka panduan ini lagi ada di sini. Selamat menjelajah!',
-            'The map legend, persona settings, language switch, and this guide are here. Happy exploring!',
+            'Panduan per fitur, legenda peta, sumber data, dan pilihan bahasa ada di sini. Selamat menjelajah!',
+            'Feature guides, the map legend, data sources, and the language switch are here. Happy exploring!',
         ],
     },
 ];
+
+/** Paket panduan yang bisa dipilih di Menu > Panduan: tur lengkap atau satu fitur saja. */
+export type PaketPanduan = 'lengkap' | 'persona' | 'cari' | 'layer' | 'rute' | 'lahan';
+
+const ISI_PAKET: Record<Exclude<PaketPanduan, 'lengkap'>, string[]> = {
+    persona: ['persona'],
+    cari: ['mode', 'cari', 'filter'],
+    layer: ['layer', 'alat', 'peta'],
+    rute: ['rute'],
+    lahan: ['lahan'],
+};
+
+export const DAFTAR_PAKET: { kunci: PaketPanduan; ikon: string; judul: Dwi; isi: Dwi }[] = [
+    { kunci: 'lengkap', ikon: 'book-open', judul: ['Tur lengkap', 'Full tour'], isi: ['Semua fitur utama, langkah demi langkah.', 'Every main feature, step by step.'] },
+    { kunci: 'persona', ikon: 'users', judul: ['Persona', 'Personas'], isi: ['Mengganti persona yang menentukan skor.', 'Switch the personas that drive the scores.'] },
+    { kunci: 'cari', ikon: 'search', judul: ['Pencarian', 'Search'], isi: ['Cari tempat, rekomendasi Top 3, dan filter kota.', 'Find places, Top 3 recommendations, and city filters.'] },
+    { kunci: 'layer', ikon: 'layers', judul: ['Layer & cek titik', 'Layers & point check'], isi: ['Menyalakan layer dan memeriksa skor satu titik.', 'Turn on layers and check the score of a point.'] },
+    { kunci: 'rute', ikon: 'send', judul: ['Simulator Rute', 'Route Simulator'], isi: ['Bandingkan waktu dan biaya perjalanan A ke B.', 'Compare travel time and cost from A to B.'] },
+    { kunci: 'lahan', ikon: 'scan', judul: ['Uji Lahan', 'Site Test'], isi: ['Gambar lahan dan hitung kapasitasnya.', 'Draw a site and estimate its capacity.'] },
+];
+
+function langkahPaket(paket: PaketPanduan): Langkah[] {
+    if (paket === 'lengkap') return LANGKAH;
+    const isi = ISI_PAKET[paket];
+    return LANGKAH.filter((l) => l.target && isi.includes(l.target));
+}
 
 type Kotak = { top: number; left: number; width: number; height: number };
 
@@ -153,9 +191,11 @@ type PanduanProps = {
     onSelesai: (dilewati: boolean) => void;
     /** Dipanggil tiap pindah langkah dan saat tur ditutup: induk menutup panel yang terbuka agar target tidak tertutup. */
     onBersihkan?: () => void;
+    paket?: PaketPanduan;
 };
 
-export function Panduan({ onSelesai, onBersihkan }: PanduanProps) {
+export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap' }: PanduanProps) {
+    const daftar = langkahPaket(paket);
     const { t } = useBahasa();
     const [i, setI] = useState(0);
     const [kotak, setKotak] = useState<Kotak | null>(null);
@@ -166,8 +206,8 @@ export function Panduan({ onSelesai, onBersihkan }: PanduanProps) {
     const lanjutRef = useRef<HTMLButtonElement>(null);
     const bersihkanRef = useRef(onBersihkan);
     bersihkanRef.current = onBersihkan;
-    const l = LANGKAH[i];
-    const akhir = i === LANGKAH.length - 1;
+    const l = daftar[i];
+    const akhir = i === daftar.length - 1;
     const tuntas = tuntasSet.includes(i);
     const terkunci = !!l.syarat && !tuntas;
     // Target yang hampir selebar layar (peta) tidak disorot dengan kotak; layar lain dikunci lewat CSS.
@@ -279,7 +319,7 @@ export function Panduan({ onSelesai, onBersihkan }: PanduanProps) {
                         <Ikon name={l.ikon} size={16} />
                     </span>
                     <span className="nr-tur__langkah">
-                        {i + 1} / {LANGKAH.length}
+                        {i + 1} / {daftar.length}
                     </span>
                     <button type="button" className="nr-tur__lewati" onClick={() => setPeringatan(true)}>
                         {t('Lewati', 'Skip')}
@@ -318,7 +358,7 @@ export function Panduan({ onSelesai, onBersihkan }: PanduanProps) {
                             </p>
                         )}
                         <div className="nr-tur__titik" aria-hidden="true">
-                            {LANGKAH.map((_, n) => (
+                            {daftar.map((_, n) => (
                                 <span key={n} className={n === i ? 'is-aktif' : undefined} />
                             ))}
                         </div>

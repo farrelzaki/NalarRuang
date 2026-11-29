@@ -28,13 +28,13 @@ import { geserInti } from '@/lib/intiLahan';
 import { bangunDxf } from '@/lib/dxfLahan';
 import { bangunCsv, bangunHtml, judul as judulLaporan } from '@/lib/laporanLahan';
 import { BilahAlat, type Alat } from '@/Components/BilahAlat';
-import { Toast, type NadaToast } from '@/Components/Dasar';
+import { Ikon, Toast, type NadaToast } from '@/Components/Dasar';
 import { PanelFilter, PanelLokasi, PanelTop3, SearchBar, type ModeCari } from '@/Components/Pencarian';
 import { DetailLokasi } from '@/Components/DetailLokasi';
 import { SimulatorRute, type Moda, type TitikRute } from '@/Components/SimulatorRute';
 import { PanelLayer, PanelProfilPersona, SliderTahun, TombolLayerPersona, TombolMerek, type PanelKananKey, type StatusLayer } from '@/Components/PanelKananPeta';
 import { DialogPersona, DrawerMenu, type TabMenu } from '@/Components/MenuPersona';
-import { Panduan, sudahLihatPanduan } from '@/Components/Panduan';
+import { Panduan, sudahLihatPanduan, type PaketPanduan } from '@/Components/Panduan';
 import { PanelLahan, type JenisLaporan, type JenisUnduhan, type ModeGambar } from '@/Components/PanelLahan';
 
 const Pratinjau3D = lazy(() => import('@/Components/Pratinjau3D'));
@@ -85,7 +85,7 @@ export default function Peta() {
     const [persona, setPersona] = useState<Persona[]>([]);
     const [dialogPersona, setDialogPersona] = useState(false);
     const [siap, setSiap] = useState(false);
-    const [panduan, setPanduan] = useState(false);
+    const [panduan, setPanduan] = useState<PaketPanduan | null>(null);
     const panduanDicek = useRef(false);
 
     const [panelKiri, setPanelKiri] = useState<PanelKiri>(null);
@@ -263,7 +263,7 @@ export default function Peta() {
     useEffect(() => {
         if (!siap || dialogPersona || panduanDicek.current) return;
         panduanDicek.current = true;
-        if (new URLSearchParams(window.location.search).has('panduan') || !sudahLihatPanduan()) setPanduan(true);
+        if (new URLSearchParams(window.location.search).has('panduan') || !sudahLihatPanduan()) setPanduan('lengkap');
     }, [siap, dialogPersona]);
 
     const kabar = useCallback((teks: string, nada: NadaToast = 'info') => setToast({ teks, nada, kunci: Date.now() }), []);
@@ -1189,7 +1189,7 @@ export default function Peta() {
                 />
 
                 <div className="nr-app__kiri">
-                    <div className="nr-app__atas" style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
+                    <div className="nr-app__atas">
                         <Link
                             href="/"
                             style={{
@@ -1204,12 +1204,10 @@ export default function Peta() {
                                 color: 'var(--navy-900)',
                                 flexShrink: 0,
                             }}
-                            title="Kembali ke Beranda"
-                            aria-label="Kembali ke Beranda"
+                            title={t('Beranda', 'Home')}
+                            aria-label={t('Ke Beranda', 'Go to Home')}
                         >
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="m15 18-6-6 6-6" />
-                            </svg>
+                            <Ikon name="house" size={20} strokeWidth={2.2} />
                         </Link>
 
                         <SearchBar
@@ -1228,21 +1226,10 @@ export default function Peta() {
                                 setHasilLokasi(null);
                                 setPanelKiri(panelKiri === 'filter' ? null : 'filter');
                             }}
+                            lahan={panelKiri === 'lahan'}
+                            onToggleLahan={toggleLahan}
                         />
 
-                        <button
-                            type="button"
-                            className="nr-lahan-tombol"
-                            aria-pressed={panelKiri === 'lahan'}
-                            onClick={toggleLahan}
-                            title={t('Uji Lahan: gambar lahan dan hitung kapasitasnya', 'Site Test: draw a site and estimate its capacity')}
-                            aria-label={t('Uji Lahan', 'Site Test')}
-                        >
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3" />
-                                <rect x="8" y="8" width="8" height="8" rx="1" />
-                            </svg>
-                        </button>
                     </div>
 
                     {panelKiri === 'top3' && <PanelTop3 personaLabel={labelPersona} hasil={hasil} memuat={mencari} pesan={pesanCari} aktif={top3Aktif} onPilih={pilihTop3} />}
@@ -1385,8 +1372,10 @@ export default function Peta() {
                     )}
                 </div>
 
+                {/* Tombol Layer/Persona sejajar di kiri tombol NalarRuang (evaluasi 29 Nov 2026). */}
                 <div className="nr-app__merek">
-                    <TombolMerek terbuka={!!drawer} onKlik={() => setDrawer('persona')} />
+                    <TombolLayerPersona terbuka={panelKanan} onKlik={(k) => setPanelKanan(panelKanan === k ? null : k)} />
+                    <TombolMerek terbuka={!!drawer} onKlik={() => setDrawer('panduan')} />
                 </div>
 
                 {panelKanan && (
@@ -1406,10 +1395,6 @@ export default function Peta() {
                         )}
                     </div>
                 )}
-
-                <div className="nr-app__tombol">
-                    <TombolLayerPersona terbuka={panelKanan} onKlik={(k) => setPanelKanan(panelKanan === k ? null : k)} />
-                </div>
 
                 {mesinWaktuAktif && (
                     <div className="nr-app__slider">
@@ -1438,18 +1423,6 @@ export default function Peta() {
                     />
                 </div>
 
-                <aside className="nr-app__catatan nr-float" aria-label={t('Keterangan data', 'Data notice')}>
-                    <span className="nr-app__catatan-dot" aria-hidden="true" />
-                    <span>
-                        <b>{t('Versi demo', 'Demo version')}</b>
-                        <span className="nr-app__catatan-pendek">{t(' · data sekunder publik', ' · public secondary data')}</span>
-                        <span className="nr-app__catatan-panjang">{t(
-                            ' · Semua layer dari data publik (OSM, InaRISK, BNPB, RDTR DKI, satelit PM2.5, rencana JUTPI3 via ModaHub). Udara adalah rata-rata tahunan satelit; zona lahan baru untuk DKI; status kepemilikan tidak ditampilkan.',
-                            ' · All layers come from public data (OSM, InaRISK, BNPB, Jakarta RDTR, satellite PM2.5). Air is a satellite annual average; zoning covers Jakarta only; ownership status is not shown.',
-                        )}</span>
-                    </span>
-                </aside>
-
                 {toast && (
                     <div className="nr-app__toast" key={toast.kunci}>
                         <Toast tone={toast.nada}>{toast.teks}</Toast>
@@ -1462,14 +1435,12 @@ export default function Peta() {
                         <DrawerMenu
                             tab={drawer}
                             onTab={setDrawer}
-                            terpilih={persona}
-                            onUbahPersona={balikPersona}
                             onTutup={() => setDrawer(null)}
-                            onPanduan={() => {
+                            onPanduan={(paket) => {
                                 setDrawer(null);
                                 setPanelKiri(null);
                                 setPanelKanan(null);
-                                setPanduan(true);
+                                setPanduan(paket);
                             }}
                         />
                     </div>
@@ -1491,9 +1462,10 @@ export default function Peta() {
 
                 {panduan && (
                     <Panduan
+                        paket={panduan}
                         onBersihkan={bersihkanUntukPanduan}
                         onSelesai={(dilewati) => {
-                            setPanduan(false);
+                            setPanduan(null);
                             if (dilewati) kabar(t('Panduan dilewati. Buka lagi kapan saja lewat Menu > Panduan.', 'Guide skipped. Reopen it anytime from Menu > Guide.'), 'warning');
                         }}
                     />

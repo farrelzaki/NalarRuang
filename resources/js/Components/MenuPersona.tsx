@@ -1,22 +1,22 @@
 /** Drawer menu (8.14, FR-18–21) dan dialog persona onboarding (8.15, FR-13, FR-14). */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Persona } from '@/types';
 import { PilihBahasa, useBahasa, type Dwi } from '@/lib/bahasa';
 import { PERSONA, PERSONA_IDS, SUMBER, type Simbol } from '@/lib/nalar';
 import { Ikon, SimbolPeta, Wordmark } from './Dasar';
+import { DAFTAR_PAKET, type PaketPanduan } from './Panduan';
 
-export type TabMenu = 'persona' | 'legenda' | 'tentang';
+/** Tab Persona diganti Panduan (evaluasi 29 Nov 2026): persona tetap bisa diubah lewat tombol Persona di peta. */
+export type TabMenu = 'panduan' | 'legenda' | 'tentang';
 
 type DrawerProps = {
     tab: TabMenu;
     onTab: (t: TabMenu) => void;
-    terpilih: Persona[];
-    onUbahPersona: (p: Persona) => void;
     onTutup: () => void;
-    onPanduan?: () => void;
+    onPanduan: (paket: PaketPanduan) => void;
 };
 
-export function DrawerMenu({ tab, onTab, terpilih, onUbahPersona, onTutup, onPanduan }: DrawerProps) {
+export function DrawerMenu({ tab, onTab, onTutup, onPanduan }: DrawerProps) {
     const { t } = useBahasa();
     const tutupRef = useRef<HTMLButtonElement>(null);
     useEffect(() => {
@@ -27,7 +27,7 @@ export function DrawerMenu({ tab, onTab, terpilih, onUbahPersona, onTutup, onPan
     }, [onTutup]);
 
     const tabs: [TabMenu, string, string][] = [
-        ['persona', 'Persona', 'users'],
+        ['panduan', t('Panduan', 'Guide'), 'book-open'],
         ['legenda', t('Legenda', 'Legend'), 'map'],
         ['tentang', t('Tentang', 'About'), 'info'],
     ];
@@ -36,11 +36,6 @@ export function DrawerMenu({ tab, onTab, terpilih, onUbahPersona, onTutup, onPan
             <div className="nr-drawer__head">
                 <Wordmark />
                 <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    {onPanduan && (
-                        <button type="button" className="nr-linkcaps" onClick={onPanduan}>
-                            {t('Panduan', 'Guide')}
-                        </button>
-                    )}
                     <PilihBahasa />
                     <button ref={tutupRef} type="button" className="nr-drawer__close" aria-label={t('Tutup menu', 'Close menu')} onClick={onTutup}>
                         <Ikon name="x" size={15} />
@@ -56,25 +51,22 @@ export function DrawerMenu({ tab, onTab, terpilih, onUbahPersona, onTutup, onPan
                 ))}
             </div>
             <div className="nr-drawer__body" role="tabpanel">
-                {tab === 'persona' && (
+                {tab === 'panduan' && (
                     <>
-                        <h3 className="nr-drawer__heading">{t('Ubah Preferensi Persona', 'Change Persona Preferences')}</h3>
-                        <p className="nr-drawer__text">{t('Pilih persona yang mewakili keseharianmu. Ini akan mengubah rekomendasi di peta secara instan.', 'Choose the personas that reflect your daily life. Recommendations on the map update instantly.')}</p>
+                        <h3 className="nr-drawer__heading">{t('Pilih Panduan', 'Choose a Guide')}</h3>
+                        <p className="nr-drawer__text">{t('Ikuti tur lengkap atau pelajari satu fitur saja. Tiap panduan memintamu mencoba fiturnya langsung.', 'Take the full tour or learn a single feature. Each guide has you try the feature yourself.')}</p>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                            {PERSONA_IDS.map((p) => {
-                                const on = terpilih.includes(p);
-                                return (
-                                    <button key={p} type="button" className="nr-pcard" role="checkbox" aria-checked={on} onClick={() => onUbahPersona(p)}>
-                                        <span className="nr-pcard__box">
-                                            <Ikon name={on ? 'check' : PERSONA[p].ikon} size={14} strokeWidth={on ? 3 : 2} />
-                                        </span>
-                                        <span>
-                                            <span className="nr-pcard__name">{PERSONA[p].label}</span>
-                                            <span className="nr-pcard__desc">{t(PERSONA[p].desc)}</span>
-                                        </span>
-                                    </button>
-                                );
-                            })}
+                            {DAFTAR_PAKET.map((p) => (
+                                <button key={p.kunci} type="button" className="nr-pcard" onClick={() => onPanduan(p.kunci)}>
+                                    <span className="nr-pcard__box">
+                                        <Ikon name={p.ikon} size={14} />
+                                    </span>
+                                    <span>
+                                        <span className="nr-pcard__name">{t(p.judul)}</span>
+                                        <span className="nr-pcard__desc">{t(p.isi)}</span>
+                                    </span>
+                                </button>
+                            ))}
                         </div>
                     </>
                 )}
@@ -125,7 +117,7 @@ function IsiLegenda() {
     );
 }
 
-function Istilah({ judul, children }: { judul: string; children: string }) {
+function Istilah({ judul, children }: { judul: string; children: ReactNode }) {
     return (
         <div className="nr-term">
             <p className="nr-term__title">{judul}</p>
@@ -149,7 +141,10 @@ function IsiTentang() {
             <Istilah judul="Point Inspector">{t('Panel evaluasi kawasan (0–3 Bintang) yang muncul saat klik peta.', 'An area evaluation panel (0–3 stars) that appears when you click the map.')}</Istilah>
             <Istilah judul="Commute Simulator">{t('Kalkulator waktu & biaya estimasi kendaraan pribadi vs transportasi umum.', 'Estimated time & cost calculator: private vehicle vs public transport.')}</Istilah>
             <Istilah judul="Persona Grading">{t('3★ Sangat Cocok · 2★ Cukup · 1★ Kurang Cocok.', '3★ Great match · 2★ Fair · 1★ Poor match.')}</Istilah>
-            <Istilah judul={t('Sumber data', 'Data sources')}>{SUMBER.map((x) => x.nama).join(' · ') + t('. Peta dasar © OpenStreetMap contributors.', '. Basemap © OpenStreetMap contributors.')}</Istilah>
+            <Istilah judul={t('Sumber data', 'Data sources')}>{SUMBER.map((x) => x.nama).join(' · ')}.</Istilah>
+            <Istilah judul={t('Atribusi & lisensi', 'Attribution & licences')}>
+                <AtribusiPeta />
+            </Istilah>
             <Istilah judul={t('Catatan', 'Note')}>
                 {t(
                     'Skor dan rekomendasi merupakan estimasi dari data sekunder publik, bukan penilaian resmi. Kualitas udara memakai rata-rata PM2.5 tahun 2024 dari satelit, dan zona lahan RDTR baru tersedia untuk DKI Jakarta. Dibuat oleh Kelompok 4 — Developer Rumah, IPB University.',
@@ -157,6 +152,25 @@ function IsiTentang() {
                 )}
             </Istilah>
         </>
+    );
+}
+
+/** Atribusi yang diwajibkan lisensi; dipindah dari pojok peta ke menu (keputusan tim 29 Nov 2026). */
+function AtribusiPeta() {
+    const { t } = useBahasa();
+    const tautan = (href: string, teks: string) => (
+        <a href={href} target="_blank" rel="noopener noreferrer">
+            {teks}
+        </a>
+    );
+    return (
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span>{t('Peta dasar', 'Basemap')}: {tautan('https://openfreemap.org', 'OpenFreeMap')} © {tautan('https://openmaptiles.org', 'OpenMapTiles')}, {t('data', 'data')} © {tautan('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')} (ODbL).</span>
+            <span>{t('Medan 3D', '3D terrain')}: Mapzen Terrain Tiles (AWS). {t('Rute', 'Routing')}: Valhalla (FOSSGIS), OSRM.</span>
+            <span>Transit: {tautan('https://data.commute.shiorilabs.id/', 'Commute Data Platform')} (ODbL) · {t('Bus Bodetabek', 'Greater Jakarta buses')}: Opentransum.</span>
+            <span>{t('Banjir', 'Flood')}: InaRISK & BNPB · {t('Zona', 'Zoning')}: RDTR DKI 2022 · PM2.5: SatPM ACAG (CC BY 4.0).</span>
+            <span>{t('Rencana 2045', '2045 plans')}: JUTPI3 via {tautan('https://modahub.petakpeta.com/atribusi', 'ModaHub')} (CC BY-NC 4.0).</span>
+        </span>
     );
 }
 

@@ -119,9 +119,9 @@ export type PanelKananKey = 'layer' | 'persona' | null;
 
 export function TombolLayerPersona({ terbuka, onKlik }: { terbuka: PanelKananKey; onKlik: (k: 'layer' | 'persona') => void }) {
     const tombol = (k: 'layer' | 'persona', ikon: string, label: string) => (
-        <button type="button" data-tur={k} className="nr-capsbtn" aria-expanded={terbuka === k} onClick={() => onKlik(k)}>
+        <button type="button" data-tur={k} className="nr-capsbtn" aria-expanded={terbuka === k} aria-label={label} title={label} onClick={() => onKlik(k)}>
             <Ikon name={ikon} size={16} />
-            {label}
+            <span className="nr-capsbtn__teks">{label}</span>
         </button>
     );
     return (

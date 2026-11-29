@@ -229,6 +229,7 @@ export default function PetaExplorer(props: Props) {
                     const atribusiData = ATRIBUSI_DATA;
                     m.attributionControl.addAttribution(atribusiData);
                     const gl = dasar.getMaplibreMap?.();
+                    gl?.on?.('load', () => gaya.biruinAir(gl));
                     gl?.on?.('error', (e: { error?: { status?: number } }) => {
                         // Gaya peta tidak bisa diambil: ganti ke ubin OSM sekali saja.
                         if (Number(e?.error?.status) >= 400 && m.hasLayer(dasar)) {

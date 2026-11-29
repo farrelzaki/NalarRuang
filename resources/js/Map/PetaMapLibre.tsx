@@ -10,7 +10,7 @@ import type { Feature, FeatureCollection, Geometry, LineString, MultiLineString,
 import type { LayerKey } from '@/types';
 import * as gaya from './gaya';
 import { simpanTampilan, tampilanTerakhir } from './tampilan';
-import { ATRIBUSI_DATA, isiPopup, popupHtml, ponsel, tr, warnaEkosistem } from './isiPeta';
+import { isiPopup, popupHtml, ponsel, tr, warnaEkosistem } from './isiPeta';
 import { GAYA_PETA, muatMapLibre, type MapLibreGL } from './maplibre';
 import type { ModeKamera, PropsPeta, TitikPeta } from './PetaExplorer';
 
@@ -386,7 +386,7 @@ export default function PetaMapLibre(props: Props) {
                 m.touchZoomRotate.disableRotation();
                 m.keyboard?.disableRotation?.();
                 // Zoom dan mode kamera ada di bilah alat tengah bawah (props perintahZoom dan modeKamera).
-                m.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: ATRIBUSI_DATA }), 'bottom-right');
+                // Atribusi tidak di peta: daftar lengkapnya di Menu > Tentang (keputusan tim 29 Nov 2026).
                 peta.current = m;
 
                 let dimuat = false;
@@ -407,9 +407,7 @@ export default function PetaMapLibre(props: Props) {
                     window.clearTimeout(waktuHabis);
                     FONT = fontDariGaya(m);
                     // Sungai dan badan air gaya OpenFreeMap positron bawaan abu-abu; biruin agar jelas sebagai air.
-                    const airBiru = getComputedStyle(document.documentElement).getPropertyValue('--osm-water').trim() || '#aad3df';
-                    if (m.getLayer('water')) m.setPaintProperty('water', 'fill-color', airBiru);
-                    if (m.getLayer('waterway')) m.setPaintProperty('waterway', 'line-color', airBiru);
+                    gaya.biruinAir(m);
                     for (const s of SLOT) m.addLayer({ id: idSlot(s), type: 'background', layout: { visibility: 'none' } });
                     pasang3D(m);
                     pasangSeleksi(m);
