@@ -28,6 +28,7 @@ class CommuteController extends Controller
     private const VALHALLA_TRACE = 'https://valhalla1.openstreetmap.de/trace_attributes';
     private const OSRM_MOBIL = 'https://router.project-osrm.org/route/v1/driving';
     private const OSRM_KAKI = 'https://routing.openstreetmap.de/routed-foot/route/v1/driving';
+    private const OSRM_KAKI_TABEL = 'https://routing.openstreetmap.de/routed-foot/table/v1/driving';
     private const COMMUTE_API = 'https://api.commute.shiorilabs.id';
 
     /** Asumsi estimasi; ubah setelah OQ-03 (sumber biaya) diputuskan. */
@@ -52,6 +53,12 @@ class CommuteController extends Controller
     private const JARAK_PENDEK_JALAN_KAKI = 2000; // meter garis lurus A-B; di atas ini jalan kaki tidak relevan
     private const RASIO_MOBIL_MEMUTAR = 2.0;      // rute mobil dianggap "memutar" bila > garis lurus x rasio ini
     private const TUNGGU_OJOL = 4;           // menit menunggu pengemudi
+    // Pemilihan stasiun/halte ala OpenTripPlanner: beberapa kandidat per sisi, dinilai dengan jarak jalan kaki
+    // sungguhan (tabel OSRM pejalan kaki, lewat penyeberangan/JPO), bukan garis lurus.
+    private const KANDIDAT_STASIUN = 3;      // stasiun rel terdekat yang diperiksa per sisi
+    private const KANDIDAT_HALTE = 2;        // halte TransJakarta terdekat yang diperiksa per sisi
+    private const KANDIDAT_PER_SISI = 3;     // yang dipasangkan setelah diurutkan menurut biaya akses (maks 9 pasangan)
+    private const ENGGAN_JALAN = 1.5;        // bobot menit jalan kaki (walk reluctance) saat membandingkan kandidat
     // Ganjil-genap. Server Valhalla publik membatasi exclude_polygons: total 100 titik sudut, keliling 10 km.
     private const GG_PUTARAN = 5;
     private const GG_MAKS_PALANG = 33;       // x 3 titik sudut per palang
@@ -443,7 +450,7 @@ class CommuteController extends Controller
                 continue;
             }
             // Skor = menit total; ojol diberi tambahan 5 menit per ruas agar jalan kaki/transum tetap diutamakan.
-            $skor = $rute['menit'] + $this->menitAkses($sa->meter) + $this->menitAkses($sb->meter);
+            $skor = $rute['menit'] + $this->menitAkses($sa) + $this->menitAkses($sb);
             $kandidat[] = [$skor, $sa, $sb, $rute];
         }
         if (! $kandidat) {
@@ -451,13 +458,19 @@ class CommuteController extends Controller
         }
         usort($kandidat, fn ($x, $y) => $x[0] <=> $y[0]);
 
-        return array_map(fn ($k) => $this->bentukRuteTransit($a, $b, $k[1], $k[2], $k[3]), array_slice($kandidat, 0, 3));
+        // Tiga terbaik menurut skor, lalu ditampilkan urut waktu tiba sungguhan (ala Google Maps); tiap ruas ojol
+        // diberi tambahan 3 menit agar jalan kaki menang bila waktunya hampir sama.
+        $hasil = array_map(fn ($k) => $this->bentukRuteTransit($a, $b, $k[1], $k[2], $k[3]), array_slice($kandidat, 0, 3));
+        $urut = fn ($r) => $r['waktu_menit'] + 3 * count($r['geometri']['ojol']);
+        usort($hasil, fn ($x, $y) => $urut($x) <=> $urut($y));
+
+        return $hasil;
     }
 
     private function bentukRuteTransit(array $a, array $b, object $sa, object $sb, array $rute): array
     {
-        $awal = $this->akses($a, [$sa->lat, $sa->lng], $sa->meter, $sa->nama);
-        $akhir = $this->akses([$sb->lat, $sb->lng], $b, $sb->meter, 'tujuan');
+        $awal = $this->akses($a, [$sa->lat, $sa->lng], $sa->meter, $sa->nama, $sa->jalan ?? null);
+        $akhir = $this->akses([$sb->lat, $sb->lng], $b, $sb->meter, 'tujuan', $sb->jalan ?? null);
 
         $jalanKaki = array_values(array_filter([
             $awal['tipe'] === 'jalan' ? $awal['geometri'] : null,
@@ -592,13 +605,19 @@ class CommuteController extends Controller
         return $graf[$jenis];
     }
 
-    /** Calon titik naik/turun: stasiun rel terdekat (maks. 3 km) dan halte TransJakarta terdekat (maks. 1,5 km). */
-    /** Perkiraan menit ke/dari stasiun dari jarak garis lurus, untuk memilih pasangan stasiun terbaik. */
-    private function menitAkses(float $meter): float
+    /**
+     * Biaya akses ke/dari stasiun (menit tertimbang) untuk memilih pasangan terbaik: jalan kaki menurut rute
+     * pejalan kaki sungguhan bila ada, dikali bobot keengganan berjalan; selain itu ojol plus penalti 5 menit
+     * agar jalan kaki dan transum tetap diutamakan.
+     */
+    private function menitAkses(object $s): float
     {
-        return $meter <= self::MAKS_JALAN_KAKI
-            ? $meter * 1.3 / self::KECEPATAN_KAKI
-            : self::TUNGGU_OJOL + $meter * 1.3 / self::KECEPATAN_OJOL + 5;
+        $jalan = $s->jalan ?? ($s->meter <= self::MAKS_JALAN_KAKI ? $s->meter * 1.3 : null);
+        if ($jalan !== null && $jalan <= self::MAKS_RUTE_JALAN) {
+            return $jalan / self::KECEPATAN_KAKI * self::ENGGAN_JALAN;
+        }
+
+        return self::TUNGGU_OJOL + $s->meter * 1.3 / self::KECEPATAN_OJOL + 5;
     }
 
     /**
@@ -607,12 +626,13 @@ class CommuteController extends Controller
      *
      * @return array{tipe: string, ke: string, menit: int, meter: int, biaya?: int, geometri: ?array}
      */
-    private function akses(array $dari, array $ke, float $lurus, string $tujuan): array
+    private function akses(array $dari, array $ke, float $lurus, string $tujuan, ?float $jalanTabel = null): array
     {
         $kaki = $lurus <= self::MAKS_JALAN_KAKI * 2 ? $this->osrm(self::OSRM_KAKI, $dari, $ke) : null;
-        $mKaki = $kaki['distance'] ?? $lurus * 1.3;
+        $mKaki = $kaki['distance'] ?? $jalanTabel ?? $lurus * 1.3;
         $jalan = ['tipe' => 'jalan', 'ke' => $tujuan, 'menit' => (int) max(1, round($mKaki / self::KECEPATAN_KAKI)), 'meter' => (int) round($mKaki), 'geometri' => $kaki['geometry'] ?? null];
-        if ($lurus <= self::MAKS_JALAN_KAKI && $mKaki <= self::MAKS_RUTE_JALAN) {
+        // Rute pejalan kaki sungguhan pendek: jalan kaki, walau garis lurusnya sedikit di atas batas.
+        if ($mKaki <= self::MAKS_RUTE_JALAN && ($lurus <= self::MAKS_JALAN_KAKI || $kaki)) {
             return $jalan;
         }
         $r = $this->osrm(self::OSRM_MOBIL, $dari, $ke);
@@ -627,26 +647,71 @@ class CommuteController extends Controller
     }
 
 
+    /**
+     * Kandidat stasiun/halte di sekitar satu titik, diurutkan menurut biaya akses (jalan kaki sungguhan atau ojol).
+     * Tiap objek berisi kode, nama, lat, lng, meter (garis lurus), dan jalan (meter rute pejalan kaki, null bila jauh).
+     */
     private function kandidat(array $p): array
     {
         $pilihan = [
-            ["jenis = 'stasiun'", self::MAKS_KE_STASIUN],
-            ["jenis = 'halte' AND atribut->>'moda' = 'transjakarta'", self::MAKS_KE_HALTE],
+            ["jenis = 'stasiun'", self::MAKS_KE_STASIUN, self::KANDIDAT_STASIUN],
+            ["jenis = 'halte' AND atribut->>'moda' = 'transjakarta'", self::MAKS_KE_HALTE, self::KANDIDAT_HALTE],
         ];
         $hasil = [];
-        foreach ($pilihan as [$syarat, $maks]) {
-            $s = DB::selectOne(
+        foreach ($pilihan as [$syarat, $maks, $n]) {
+            $baris = DB::select(
                 "SELECT atribut->>'kode' AS kode, nama, ST_Y(geom) AS lat, ST_X(geom) AS lng,
                         ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
                  FROM fitur_peta WHERE {$syarat} AND atribut->>'kode' IS NOT NULL
-                 ORDER BY geom <-> ST_SetSRID(ST_MakePoint(?, ?), 4326) LIMIT 1",
+                 ORDER BY geom <-> ST_SetSRID(ST_MakePoint(?, ?), 4326) LIMIT {$n}",
                 [$p[1], $p[0], $p[1], $p[0]],
             );
-            if ($s && $s->meter <= $maks) {
-                $hasil[] = $s;
+            foreach ($baris as $s) {
+                if ($s->meter <= $maks) {
+                    $s->jalan = null;
+                    $hasil[$s->kode] ??= $s; // kode sama (stasiun interchange) cukup sekali
+                }
             }
         }
+        $hasil = array_values($hasil);
 
-        return $hasil;
+        $dekat = array_values(array_filter($hasil, fn ($s) => $s->meter <= self::MAKS_JALAN_KAKI * 2));
+        if ($dekat) {
+            $jarak = $this->tabelKaki($p, array_map(fn ($s) => [(float) $s->lat, (float) $s->lng], $dekat));
+            foreach ($dekat as $i => $s) {
+                $s->jalan = $jarak[$i] ?? null;
+            }
+        }
+        usort($hasil, fn ($x, $y) => $this->menitAkses($x) <=> $this->menitAkses($y));
+
+        return array_slice($hasil, 0, self::KANDIDAT_PER_SISI);
+    }
+
+    /**
+     * Jarak jalan kaki (meter, menurut jaringan pejalan kaki OSM) dari satu titik ke beberapa tujuan, sekali panggil.
+     *
+     * @param  list<array{0: float, 1: float}>  $tujuan
+     * @return list<?float>
+     */
+    private function tabelKaki(array $dari, array $tujuan): array
+    {
+        $koordinat = implode(';', array_map(fn ($t) => "{$t[1]},{$t[0]}", [$dari, ...$tujuan]));
+        $hasil = Cache::remember('osrm-tabel-kaki:'.md5($koordinat), now()->addDay(), function () use ($koordinat) {
+            try {
+                $r = Http::timeout(10)->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])
+                    ->get(self::OSRM_KAKI_TABEL.'/'.$koordinat, ['sources' => 0, 'annotations' => 'distance']);
+
+                return $r->ok() ? $r->json('distances.0') : null;
+            } catch (Throwable $e) {
+                Log::warning(__METHOD__.': '.$e->getMessage());
+
+                return null;
+            }
+        });
+        if (! is_array($hasil)) {
+            return array_fill(0, count($tujuan), null);
+        }
+
+        return array_map(fn ($m) => is_numeric($m) ? (float) $m : null, array_slice($hasil, 1));
     }
 }

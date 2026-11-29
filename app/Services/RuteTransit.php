@@ -183,6 +183,10 @@ class RuteTransit
         $hasil = [$henti[0]];
         for ($i = 0; $i < count($henti) - 1; $i++) {
             $potong = $jenis ? $jalurRel($jenis, $henti[$i], $henti[$i + 1]) : null;
+            // Jaga-jaga: potongan rel yang jauh lebih panjang dari jarak antarhenti (data rel terputus) diganti garis lurus.
+            if ($potong && count($potong) >= 2 && self::panjang($potong) > 3 * RailGraph::meter($henti[$i], $henti[$i + 1]) + 2000) {
+                $potong = null;
+            }
             if ($potong && count($potong) >= 2) {
                 array_push($hasil, ...array_slice($potong, 1));
             } else {
@@ -192,5 +196,15 @@ class RuteTransit
         $hasil[0] = $henti[0];
 
         return $hasil;
+    }
+
+    private static function panjang(array $garis): float
+    {
+        $m = 0.0;
+        for ($i = 0; $i < count($garis) - 1; $i++) {
+            $m += RailGraph::meter($garis[$i], $garis[$i + 1]);
+        }
+
+        return $m;
     }
 }

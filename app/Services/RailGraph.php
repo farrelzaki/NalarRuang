@@ -33,6 +33,51 @@ class RailGraph
                 $this->tetangga[$b][$a] = min($d, $this->tetangga[$b][$a] ?? INF);
             }
         }
+        $this->sambungCelah();
+    }
+
+    /** Ujung lintasan yang terputus dari simpul terdekat (celah digitasi OSM) disambung bila jaraknya <= ini. */
+    private const CELAH_MAKS = 40.0;
+
+    /**
+     * Ujung garis yang berhenti beberapa meter sebelum lintasan lain (umum di data OSM, mis. sambungan wesel atau
+     * jalur ganda) membuat graf terputus, sehingga Dijkstra memutar jauh lewat percabangan lain. Tiap simpul ujung
+     * (derajat 1) disambung ke simpul terdekat dalam CELAH_MAKS meter yang belum bertetangga dengannya.
+     */
+    private function sambungCelah(): void
+    {
+        $sel = [];
+        $kunciSel = fn (array $p) => (int) floor($p[0] * 1000).':'.(int) floor($p[1] * 1000); // +-110 m
+        foreach ($this->simpul as $k => $p) {
+            $sel[$kunciSel($p)][] = $k;
+        }
+        foreach ($this->simpul as $k => $p) {
+            if (count($this->tetangga[$k] ?? []) !== 1) {
+                continue;
+            }
+            $gx = (int) floor($p[0] * 1000);
+            $gy = (int) floor($p[1] * 1000);
+            $terbaik = null;
+            $min = self::CELAH_MAKS;
+            for ($dx = -1; $dx <= 1; $dx++) {
+                for ($dy = -1; $dy <= 1; $dy++) {
+                    foreach ($sel[($gx + $dx).':'.($gy + $dy)] ?? [] as $lain) {
+                        if ($lain === $k || isset($this->tetangga[$k][$lain])) {
+                            continue;
+                        }
+                        $d = self::meter($p, $this->simpul[$lain]);
+                        if ($d < $min) {
+                            $min = $d;
+                            $terbaik = $lain;
+                        }
+                    }
+                }
+            }
+            if ($terbaik !== null) {
+                $this->tetangga[$k][$terbaik] = $min;
+                $this->tetangga[$terbaik][$k] = $min;
+            }
+        }
     }
 
     public function jumlahSimpul(): int
@@ -47,27 +92,40 @@ class RailGraph
      */
     public function jalur(array $dari, array $ke): ?array
     {
-        $awal = $this->terdekat($dari);
-        $akhir = $this->terdekat($ke);
-        if ($awal === null || $akhir === null || $awal === $akhir) {
+        // Stasiun di jalur ganda bisa menempel ke rel arah berlawanan; dengan beberapa calon simpul per ujung
+        // (dalam SNAP_MAKS meter), Dijkstra tidak lagi memutar belasan km ke wesel terdekat.
+        $awal = $this->calonSimpul($dari);
+        $akhir = $this->calonSimpul($ke);
+        if (! $awal || ! $akhir || array_keys($awal) === array_keys($akhir)) {
             return null;
         }
 
-        $jarak = [$awal => 0.0];
+        $jarak = [];
         $asal = [];
         $antrian = new SplPriorityQueue();
-        $antrian->insert($awal, 0);
+        foreach ($awal as $k => $d) {
+            $jarak[$k] = $d;
+            $antrian->insert($k, -$d);
+        }
         $selesai = [];
+        $sisa = count($akhir);
+        $batas = INF; // berhenti setelah semua calon akhir pasti
 
         while (! $antrian->isEmpty()) {
             $u = $antrian->extract();
             if (isset($selesai[$u])) {
                 continue;
             }
-            if ($u === $akhir) {
+            $selesai[$u] = true;
+            if ($jarak[$u] > $batas) {
                 break;
             }
-            $selesai[$u] = true;
+            if (isset($akhir[$u])) {
+                $batas = min($batas, $jarak[$u] + $akhir[$u] + self::SNAP_MAKS);
+                if (--$sisa === 0) {
+                    break;
+                }
+            }
             foreach ($this->tetangga[$u] ?? [] as $v => $w) {
                 $baru = $jarak[$u] + $w;
                 if ($baru < ($jarak[$v] ?? INF)) {
@@ -78,19 +136,52 @@ class RailGraph
             }
         }
 
-        if (! isset($jarak[$akhir])) {
+        $tujuan = null;
+        $terbaik = INF;
+        foreach ($akhir as $k => $d) {
+            if (isset($jarak[$k]) && $jarak[$k] + $d < $terbaik) {
+                $terbaik = $jarak[$k] + $d;
+                $tujuan = $k;
+            }
+        }
+        if ($tujuan === null || isset($awal[$tujuan])) {
             return null;
         }
 
-        $urut = [$akhir];
-        while (end($urut) !== $awal) {
+        $urut = [$tujuan];
+        while (! isset($awal[end($urut)])) {
             $urut[] = $asal[end($urut)];
         }
 
         return [
             'koordinat' => array_map(fn ($k) => $this->simpul[$k], array_reverse($urut)),
-            'meter' => $jarak[$akhir],
+            'meter' => $jarak[$tujuan] - $awal[end($urut)],
         ];
+    }
+
+    /** Calon simpul untuk satu titik: yang terdekat ditambah simpul lain dalam SNAP_MAKS meter dari yang terdekat. */
+    private const SNAP_MAKS = 60.0;
+
+    /** @return array<string, float> kunci simpul => jarak tambahan (meter) dari simpul terdekat */
+    private function calonSimpul(array $titik): array
+    {
+        $dekat = $this->terdekat($titik);
+        if ($dekat === null) {
+            return [];
+        }
+        $p0 = $this->simpul[$dekat];
+        $hasil = [$dekat => 0.0];
+        foreach ($this->simpul as $k => $p) {
+            if ($k !== $dekat && abs($p[0] - $p0[0]) < 0.001 && abs($p[1] - $p0[1]) < 0.001) {
+                $d = self::meter($p0, $p);
+                if ($d <= self::SNAP_MAKS) {
+                    $hasil[$k] = $d;
+                }
+            }
+        }
+        asort($hasil);
+
+        return array_slice($hasil, 0, 6, true);
     }
 
     private function terdekat(array $titik): ?string

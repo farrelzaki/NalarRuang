@@ -400,6 +400,7 @@ export default function PetaExplorer(props: Props) {
         if (b.isValid()) m.fitBounds(b, { ...padding(), maxZoom: 16, animate: true });
     }, [props.isochrone]);
 
+    const ruteTerpaskan = useRef<unknown>(null);
     useEffect(() => {
         const g = grupRute.current;
         if (!g) return;
@@ -407,19 +408,18 @@ export default function PetaExplorer(props: Props) {
         const r = props.rute;
         if (r?.publik) {
             const kuat = props.moda === 'transit';
-            const tebal = kuat ? 5 : 3.5;
+            // Layer transit menyala: rute dipertebal dan bertepi warna lin yang lebih gelap (sama dengan MapLibre).
+            const menyala = kuat && !!props.aktif?.mobilitas;
+            const tebal = kuat ? (menyala ? 7 : 5) : 3.5;
             const grup = L.layerGroup().addTo(g);
-            L.geoJSON(r.publik.geometri.rel, { pane: 'nrRute', interactive: false, style: { color: '#fff', weight: tebal + 3, opacity: kuat ? 1 : 0.4 } }).addTo(grup);
             const rel = r.publik.geometri.rel;
             const bagianRel = rel.type === 'MultiLineString' ? rel.coordinates : [rel.coordinates];
             const linRuas = new Map<number, string>();
             r.publik.langkah?.forEach((l) => l.tipe === 'naik' && l.garis != null && linRuas.set(l.garis, l.lin));
-            bagianRel.forEach((c, i) =>
-                L.polyline(
-                    c.map(([x, y]) => [y, x] as L.LatLngTuple),
-                    { pane: 'nrRute', interactive: false, color: gaya.warna.lin(linRuas.get(i) ?? 'bogor'), weight: tebal, opacity: kuat ? 1 : 0.4 },
-                ).addTo(grup),
-            );
+            const warnaRuas = bagianRel.map((_, i) => gaya.warna.lin(linRuas.get(i) ?? 'bogor'));
+            const ruas = (c: number[][], gaya2: L.PolylineOptions) => L.polyline(c.map(([x, y]) => [y, x] as L.LatLngTuple), { pane: 'nrRute', interactive: false, ...gaya2 }).addTo(grup);
+            bagianRel.forEach((c, i) => ruas(c, { color: kuat ? gaya.gelapkan(warnaRuas[i]) : '#fff', weight: tebal + (menyala ? 5 : 3), opacity: kuat ? 1 : 0.4 }));
+            bagianRel.forEach((c, i) => ruas(c, { color: warnaRuas[i], weight: tebal, opacity: kuat ? 1 : 0.4 }));
             r.publik.geometri.ojol?.forEach((w) => L.geoJSON(w, { pane: 'nrRute', interactive: false, style: { ...gaya.ruteOjol, opacity: kuat ? 1 : 0.4 } }).addTo(grup));
             r.publik.geometri.jalan_kaki.forEach((w) => L.geoJSON(w, { pane: 'nrRute', interactive: false, style: { ...gaya.ruteJalanKaki, opacity: kuat ? 1 : 0.4 } }).addTo(grup));
             r.publik.stasiun.forEach((s) =>
@@ -435,8 +435,8 @@ export default function PetaExplorer(props: Props) {
         }
         if (r?.pribadi) {
             const kuat = props.moda === 'mobil' || props.moda === 'motor';
-            const tebal = kuat ? 5 : 3.5;
-            L.geoJSON(r.pribadi.geometri, { pane: 'nrRute', interactive: false, style: { ...gaya.ruteMobil.casing, weight: tebal + 3, opacity: kuat ? 1 : 0.4 } }).addTo(g);
+            const tebal = kuat ? 6 : 3.5;
+            L.geoJSON(r.pribadi.geometri, { pane: 'nrRute', interactive: false, style: { ...gaya.ruteMobil.casing, color: kuat ? gaya.gelapkan(gaya.ruteMobil.garis.color ?? '#2563eb') : '#ffffff', weight: tebal + 3, opacity: kuat ? 1 : 0.4 } }).addTo(g);
             L.geoJSON(r.pribadi.geometri, { pane: 'nrRute', interactive: false, style: { ...gaya.ruteMobil.garis, weight: tebal, opacity: kuat ? 1 : 0.4 } }).addTo(g);
             if (kuat) panahArah(r.pribadi.geometri.coordinates as [number, number][]).forEach((p) => p.addTo(g));
         }
@@ -444,7 +444,8 @@ export default function PetaExplorer(props: Props) {
         if (props.ruteB) titikAB(props.ruteB, 'B').addTo(g);
 
         const m = peta.current;
-        if (m && r && (r.pribadi || r.publik)) {
+        if (m && r && (r.pribadi || r.publik) && ruteTerpaskan.current !== r) {
+            ruteTerpaskan.current = r;
             const b = L.latLngBounds([]);
             if (r.pribadi) b.extend(L.geoJSON(r.pribadi.geometri).getBounds());
             if (r.publik) b.extend(L.geoJSON(r.publik.geometri.rel).getBounds());
@@ -452,7 +453,7 @@ export default function PetaExplorer(props: Props) {
             if (props.ruteB) b.extend([props.ruteB.lat, props.ruteB.lng]);
             if (b.isValid()) m.fitBounds(b, { ...padding(), animate: false });
         }
-    }, [props.rute, props.moda, props.ruteA, props.ruteB]);
+    }, [props.rute, props.moda, props.ruteA, props.ruteB, props.aktif?.mobilitas]);
 
     useEffect(() => {
         const m = peta.current;

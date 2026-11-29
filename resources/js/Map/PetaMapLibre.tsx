@@ -43,6 +43,7 @@ function fontDariGaya(m: Apa): string[] {
 const NAVY = '#0f1b3d';
 const BIRU_RUTE_MOBIL = '#2563eb';
 
+
 let modeRuteAktif = false;
 
 function padding(): { top: number; bottom: number; left: number; right: number } {
@@ -676,6 +677,7 @@ export default function PetaMapLibre(props: Props) {
         if (Number.isFinite(x0)) m.fitBounds([[x0, y0], [x1, y1]], { padding: padding(), maxZoom: 15 });
     }, [props.isochrone, siap]);
 
+    const ruteTerpaskan = useRef<unknown>(null);
     // Rute A→B: rel berwarna per lin, ojol, jalan kaki, mobil, stasiun, panah arah, titik A/B.
     useEffect(() => {
         const m = peta.current;
@@ -683,16 +685,19 @@ export default function PetaMapLibre(props: Props) {
         const fitur: Feature[] = [];
         const garis = (g: LineString | MultiLineString, sifat: Record<string, unknown>) => fitur.push({ type: 'Feature', properties: sifat, geometry: g });
         const r = props.rute;
+        // Layer transit menyala: rute dipertebal dan bertepi gelap supaya tidak tenggelam di antara garis KRL/MRT sewarna.
+        const transitMenyala = !!props.aktif?.mobilitas;
         if (r?.publik) {
             const kuat = props.moda === 'transit';
-            const tebal = kuat ? 5 : 3.5;
+            const tebal = kuat ? (transitMenyala ? 7 : 5) : 3.5;
             const op = kuat ? 1 : 0.4;
             const rel = r.publik.geometri.rel;
-            garis(rel, { peran: 'casing', _tebal: tebal + 3, _opasitas: op });
             const bagian = rel.type === 'MultiLineString' ? rel.coordinates : [rel.coordinates];
             const linRuas = new Map<number, string>();
             r.publik.langkah?.forEach((l) => l.tipe === 'naik' && l.garis != null && linRuas.set(l.garis, l.lin));
-            bagian.forEach((c, i) => garis({ type: 'LineString', coordinates: c }, { peran: 'garis', _warna: gaya.warna.lin(linRuas.get(i) ?? 'bogor'), _tebal: tebal, _opasitas: op, _panah: kuat }));
+            const warnaRuas = bagian.map((_, i) => gaya.warna.lin(linRuas.get(i) ?? 'bogor'));
+            bagian.forEach((c, i) => garis({ type: 'LineString', coordinates: c }, { peran: 'casing', _warnaTepi: kuat ? gaya.gelapkan(warnaRuas[i]) : '#ffffff', _tebal: tebal + (transitMenyala && kuat ? 5 : 3), _opasitas: op }));
+            bagian.forEach((c, i) => garis({ type: 'LineString', coordinates: c }, { peran: 'garis', _warna: warnaRuas[i], _tebal: tebal, _opasitas: op, _panah: kuat }));
             r.publik.geometri.ojol?.forEach((w) => garis(w, { peran: 'ojol', _opasitas: op }));
             r.publik.geometri.jalan_kaki.forEach((w) => garis(w, { peran: 'kaki', _opasitas: op }));
             r.publik.stasiun.forEach((s) =>
@@ -701,9 +706,9 @@ export default function PetaMapLibre(props: Props) {
         }
         if (r?.pribadi) {
             const kuat = props.moda === 'mobil' || props.moda === 'motor';
-            const tebal = kuat ? 5 : 3.5;
+            const tebal = kuat ? 6 : 3.5;
             const op = kuat ? 1 : 0.4;
-            garis(r.pribadi.geometri, { peran: 'casing', _tebal: tebal + 3, _opasitas: op });
+            garis(r.pribadi.geometri, { peran: 'casing', _warnaTepi: kuat ? gaya.gelapkan(BIRU_RUTE_MOBIL) : '#ffffff', _tebal: tebal + 3, _opasitas: op });
             garis(r.pribadi.geometri, { peran: 'garis', _warna: BIRU_RUTE_MOBIL, _tebal: tebal, _opasitas: op, _panah: kuat });
         }
         m.getSource('nr-rute')?.setData({ type: 'FeatureCollection', features: fitur });
@@ -719,7 +724,9 @@ export default function PetaMapLibre(props: Props) {
         ab(props.ruteA, 'A');
         ab(props.ruteB, 'B');
 
-        if (r && (r.pribadi || r.publik)) {
+        // Peta hanya disesuaikan saat rute baru, bukan saat layer transit dinyalakan/dimatikan.
+        if (r && (r.pribadi || r.publik) && ruteTerpaskan.current !== r) {
+            ruteTerpaskan.current = r;
             const koordinat: Position[] = [];
             if (r.pribadi) kumpulkanKoordinat(r.pribadi.geometri, koordinat);
             if (r.publik) kumpulkanKoordinat(r.publik.geometri.rel, koordinat);
@@ -728,7 +735,7 @@ export default function PetaMapLibre(props: Props) {
             const kotak = kotakBatas(koordinat);
             if (kotak) m.fitBounds(kotak, { padding: padding(), animate: false, maxZoom: 17 });
         }
-    }, [props.rute, props.moda, props.ruteA, props.ruteB, siap]);
+    }, [props.rute, props.moda, props.ruteA, props.ruteB, props.aktif?.mobilitas, siap]);
 
     // Pindah ke wilayah atau titik tanpa mengubah zoom (sama dengan versi Leaflet).
     useEffect(() => {
@@ -774,7 +781,7 @@ function pasangRute(m: Apa): void {
     const peran = (p: string) => ['==', ['get', 'peran'], p];
     const tambah = (spec: Record<string, unknown>) => m.addLayer({ source: 'nr-rute', ...spec }, sebelum('rute'));
     const bulat = { 'line-cap': 'round', 'line-join': 'round' };
-    tambah({ id: 'nr-rute-casing', type: 'line', filter: peran('casing'), layout: bulat, paint: { 'line-color': '#ffffff', 'line-width': ['get', '_tebal'], 'line-opacity': ['get', '_opasitas'] } });
+    tambah({ id: 'nr-rute-casing', type: 'line', filter: peran('casing'), layout: bulat, paint: { 'line-color': ['coalesce', ['get', '_warnaTepi'], '#ffffff'], 'line-width': ['get', '_tebal'], 'line-opacity': ['get', '_opasitas'] } });
     tambah({ id: 'nr-rute-garis', type: 'line', filter: peran('garis'), layout: bulat, paint: { 'line-color': ['get', '_warna'], 'line-width': ['get', '_tebal'], 'line-opacity': ['get', '_opasitas'] } });
     tambah({ id: 'nr-rute-ojol', type: 'line', filter: peran('ojol'), layout: bulat, paint: { 'line-color': '#16a34a', 'line-width': 4, 'line-opacity': ['get', '_opasitas'], 'line-dasharray': [0.1, 2] } });
     tambah({ id: 'nr-rute-kaki', type: 'line', filter: peran('kaki'), layout: bulat, paint: { 'line-color': NAVY, 'line-width': 3, 'line-opacity': ['get', '_opasitas'], 'line-dasharray': [0.1, 2.3] } });

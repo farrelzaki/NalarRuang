@@ -154,3 +154,12 @@ export function biruinAir(m: any) {
         m.setPaintProperty('waterway', 'line-opacity', 1);
     }
 }
+
+/** Warna tepi rute: versi lebih gelap dari warna garis, agar rute tetap terbaca di atas layer transit yang sewarna. */
+export function gelapkan(hex: string, faktor = 0.55): string {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return '#0f1b3d';
+    const n = parseInt(m[1], 16);
+    const k = (v: number) => Math.round(v * faktor).toString(16).padStart(2, '0');
+    return `#${k((n >> 16) & 255)}${k((n >> 8) & 255)}${k(n & 255)}`;
+}
