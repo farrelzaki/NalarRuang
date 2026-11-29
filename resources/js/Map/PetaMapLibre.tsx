@@ -10,7 +10,7 @@ import type { Feature, FeatureCollection, Geometry, LineString, MultiLineString,
 import type { LayerKey } from '@/types';
 import * as gaya from './gaya';
 import { simpanTampilan, tampilanTerakhir } from './tampilan';
-import { isiPopup, popupHtml, ponsel, tr, warnaEkosistem } from './isiPeta';
+import { htmlPinListing, isiPopup, popupHtml, ponsel, tr, warnaEkosistem } from './isiPeta';
 import { GAYA_PETA, muatMapLibre, type MapLibreGL } from './maplibre';
 import type { ModeKamera, PropsPeta, TitikPeta } from './PetaExplorer';
 
@@ -676,6 +676,33 @@ export default function PetaMapLibre(props: Props) {
         props.isochrone.features.forEach((f) => f.geometry && 'coordinates' in f.geometry && jalan(f.geometry.coordinates));
         if (Number.isFinite(x0)) m.fitBounds([[x0, y0], [x1, y1]], { padding: padding(), maxZoom: 15 });
     }, [props.isochrone, siap]);
+
+    // Listing rumah (FR-24): penanda HTML; klik memilih listing di panel.
+    const penandaListing = useRef<Apa[]>([]);
+    useEffect(() => {
+        const m = peta.current;
+        if (!m || !siap) return;
+        penandaListing.current.forEach((p) => p.remove());
+        penandaListing.current = [];
+        const l = props.listing;
+        if (!l) return;
+        const pasang = (html: string, lng: number, lat: number, klik?: () => void) => {
+            const el = elemen(html);
+            if (klik) {
+                el.style.cursor = 'pointer';
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    klik();
+                });
+            } else el.style.pointerEvents = 'none';
+            penandaListing.current.push(new mb.current.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(m));
+        };
+        l.fitur.features.forEach((f) => {
+            const [lng, lat] = f.geometry.coordinates;
+            pasang(htmlPinListing(f.properties.tipe, l.aktif === f.properties.id), lng, lat, () => panggil.current.onPilihListing?.(f.properties.id));
+        });
+        if (l.baru) pasang(htmlPinListing('rumah', true, true), l.baru.lng, l.baru.lat);
+    }, [props.listing, siap]);
 
     const ruteTerpaskan = useRef<unknown>(null);
     // Rute A→B: rel berwarna per lin, ojol, jalan kaki, mobil, stasiun, panah arah, titik A/B.

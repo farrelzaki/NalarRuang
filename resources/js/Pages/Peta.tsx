@@ -35,11 +35,16 @@ import { SimulatorRute, type Moda, type TitikRute } from '@/Components/Simulator
 import { PanelLayer, PanelProfilPersona, SliderTahun, TombolLayerPersona, TombolMerek, type PanelKananKey, type StatusLayer } from '@/Components/PanelKananPeta';
 import { DialogPersona, DrawerMenu, type TabMenu } from '@/Components/MenuPersona';
 import { Panduan, sudahLihatPanduan, type PaketPanduan } from '@/Components/Panduan';
+import { PanelListing, kunciToken } from '@/Components/PanelListing';
+import type { PerumahanFeatureCollection } from '@/types/perumahan';
+
+/** Seluruh cakupan peta (barat, selatan, timur, utara): listing FR-24 sedikit, jadi diambil sekaligus lalu disaring di klien. */
+const BBOX_JABODETABEK: [number, number, number, number] = [106.15, -6.85, 107.35, -5.85];
 import { PanelLahan, type JenisLaporan, type JenisUnduhan, type ModeGambar } from '@/Components/PanelLahan';
 
 const Pratinjau3D = lazy(() => import('@/Components/Pratinjau3D'));
 
-type PanelKiri = 'top3' | 'lokasi' | 'filter' | 'detail' | 'rute' | 'lahan' | null;
+type PanelKiri = 'top3' | 'lokasi' | 'filter' | 'detail' | 'rute' | 'lahan' | 'listing' | null;
 
 type InspectDenganIsochrone = InspectResponse & {
     isochrone?: FeatureCollection | null;
@@ -107,6 +112,30 @@ export default function Peta() {
     const [mencari, setMencari] = useState(false);
     const [top3Aktif, setTop3Aktif] = useState<number | null>(null);
     const [modeCari, setModeCari] = useState<ModeCari>('rekomendasi');
+    // Listing rumah (FR-24) di peta utama.
+    const [listingFc, setListingFc] = useState<PerumahanFeatureCollection | null>(null);
+    const [memuatListing, setMemuatListing] = useState(false);
+    const [galatListing, setGalatListing] = useState<string | null>(null);
+    const [kueriListing, setKueriListing] = useState('');
+    const [listingAktif, setListingAktif] = useState<number | null>(null);
+    const [listingTambah, setListingTambah] = useState(false);
+    const [listingBaru, setListingBaru] = useState<TitikPeta | null>(null);
+    const muatListing = () => {
+        setMemuatListing(true);
+        setGalatListing(null);
+        api.perumahan
+            .cari(BBOX_JABODETABEK)
+            .then(setListingFc)
+            .catch((e: Error) => setGalatListing(e.message))
+            .finally(() => setMemuatListing(false));
+    };
+    const bukaListing = (q: string) => {
+        setKueriListing(q);
+        setListingTambah(false);
+        setListingBaru(null);
+        setPanelKiri('listing');
+        if (!listingFc) muatListing();
+    };
     const [hasilLokasi, setHasilLokasi] = useState<SaranLokasi[] | null>(null);
 
     // Detail & Isochrone
@@ -406,6 +435,12 @@ export default function Peta() {
     const ubahModeCari = (m: ModeCari) => {
         if (m === modeCari) return;
         setModeCari(m);
+        if (m === 'rumah') {
+            if (panelKiri === 'rute' || panelKiri === 'lahan') tutupPanelKiri();
+            bukaListing(kueri);
+            return;
+        }
+        if (panelKiri === 'listing') tutupPanelKiri();
         if (panelKiri === 'top3' || panelKiri === 'lokasi') {
             setPanelKiri(null);
             setHasil(null);
@@ -978,6 +1013,11 @@ export default function Peta() {
     const klikPeta = (titik: TitikPeta) => {
         // Saat Uji Lahan aktif, klik peta dipakai alat gambar (Map/GambarLahan.ts).
         if (panelKiri === 'lahan') return;
+        // Pasang listing: klik peta memilih (atau memindah) lokasi rumah.
+        if (panelKiri === 'listing' && listingTambah) {
+            setListingBaru(titik);
+            return;
+        }
         if (panelKiri === 'rute') {
             if (menunggu === 'a' || (!ruteA && menunggu !== 'b')) {
                 setelTitikRute(titik, 'a');
@@ -1005,6 +1045,9 @@ export default function Peta() {
 
     const tutupPanelKiri = () => {
         areaTerakhir.current = null;
+        setListingTambah(false);
+        setListingBaru(null);
+        setListingAktif(null);
         if (panelKiri === 'lahan') resetLahan();
         setPanelKiri(null);
         setPin(null);
@@ -1133,7 +1176,12 @@ export default function Peta() {
                     ruteB={panelKiri === 'rute' ? ruteB : null}
                     moda={moda}
                     // Popup fitur dan klik wilayah Top 3 hanya di alat Jelajah; alat Titik/Area dan mode rute memakai klik untuk menaruh titik.
-                    modeRute={modeRute || alat !== 'jelajah' || panelKiri === 'lahan'}
+                    modeRute={modeRute || alat !== 'jelajah' || panelKiri === 'lahan' || (panelKiri === 'listing' && listingTambah)}
+                    listing={panelKiri === 'listing' && listingFc ? { fitur: listingFc, aktif: listingAktif, baru: listingTambah ? listingBaru : null } : null}
+                    onPilihListing={(id) => {
+                        if (listingTambah) return;
+                        setListingAktif(id);
+                    }}
                     bahasa={bahasa}
                     terbangKe={terbangKe}
                     onKlikPeta={klikPeta}
@@ -1215,7 +1263,7 @@ export default function Peta() {
                             onMode={ubahModeCari}
                             nilai={kueri}
                             onUbah={setKueri}
-                            onCari={(q) => (modeCari === 'lokasi' ? jalankanLokasi(q) : jalankanCari({ q, persona }))}
+                            onCari={(q) => (modeCari === 'lokasi' ? jalankanLokasi(q) : modeCari === 'rumah' ? bukaListing(q) : jalankanCari({ q, persona }))}
                             memuat={mencari}
                             commute={panelKiri === 'rute'}
                             onToggleCommute={toggleCommute}
@@ -1240,6 +1288,57 @@ export default function Peta() {
                             onCari={(kota, p) => {
                                 setKueri('');
                                 jalankanCari({ kota, persona: p });
+                            }}
+                        />
+                    )}
+                    {panelKiri === 'listing' && (
+                        <PanelListing
+                            fc={listingFc}
+                            memuat={memuatListing}
+                            galat={galatListing}
+                            kueri={kueriListing}
+                            aktif={listingAktif}
+                            onPilih={(p, titik) => {
+                                setListingAktif(p.id);
+                                setTerbangKe({ titik, kunci: Date.now() });
+                            }}
+                            tambah={listingTambah}
+                            titikBaru={listingBaru}
+                            onTambah={(on) => {
+                                setListingTambah(on);
+                                setListingBaru(null);
+                                setListingAktif(null);
+                                if (!on) muatListing();
+                            }}
+                            onUnggah={(badan) =>
+                                api.perumahan.unggah(badan).then((r) => {
+                                    try {
+                                        localStorage.setItem(kunciToken(r.id), r.token_kelola);
+                                    } catch {
+                                        /* mode privat: token tetap ditampilkan untuk dicatat */
+                                    }
+                                    kabar(t('Listing berhasil dipasang.', 'Listing published.'), 'success');
+                                    return r;
+                                })
+                            }
+                            onHapus={(id, token) =>
+                                api.perumahan
+                                    .hapus(id, token)
+                                    .then(() => {
+                                        try {
+                                            localStorage.removeItem(kunciToken(id));
+                                        } catch {
+                                            /* abaikan */
+                                        }
+                                        setListingAktif(null);
+                                        kabar(t('Listing dihapus.', 'Listing removed.'), 'success');
+                                        muatListing();
+                                    })
+                                    .catch((e: Error) => kabar(e.message, 'danger'))
+                            }
+                            onTutup={() => {
+                                tutupPanelKiri();
+                                setModeCari('rekomendasi');
                             }}
                         />
                     )}

@@ -281,5 +281,32 @@ sebagai pengecualian bertarget) dan `docs/RENCANA.md` TBD-12/draf FR-24 ditandai
 `docs/sumber/SRS.md` secara resmi (pola FR-23); kontrak API-nya belum dicatat di `docs/SISTEM.md`
 bagian 2 karena itu butuh sepakat Farrel+Adzkia+Nur'Afia tersendiri (persetujuan PM atas fitur beda
 dengan persetujuan kontrak teknis, CLAUDE.md aturan 4) — jangan anggap ini otomatis selesai juga.
-Moderasi sungguhan, verifikasi WA, skor persona untuk listing, dan menautkan `/demo-perumahan` ke
-alur produk juga belum dikerjakan.
+Moderasi sungguhan, verifikasi WA, dan skor persona untuk listing juga belum dikerjakan. (29 Nov 2026:
+listing sudah masuk peta utama lewat mode cari "Rumah"; `/demo-perumahan` dipensiunkan.)
+
+## Evaluasi tim 29 Nov 2026 — fase 1–5 selesai, fase 6–7 menunggu
+
+Dikerjakan di branch `fitur/evaluasi-ui`: (1) tata letak peta (sungai biru, atribusi pindah ke Menu > Tentang,
+tombol Home, LAYER/PERSONA sejajar tombol menu, susunan search bar baru, tab Panduan per fitur); (2) Simulator
+Rute (kandidat stasiun ala OpenTripPlanner dengan jarak jalan kaki OSRM, perbaikan jalur ganda RailGraph, garis
+rute bertepi gelap); (3) poligon banjir dihaluskan; (4) pemuat kata kontekstual; (5) listing rumah di peta utama.
+
+Belum: pintu masuk stasiun dari OSM untuk rute jalan kaki (rencana C langkah 4).
+
+**Fase 6 (berikutnya): persona disepakati Farrel 29 Nov 2026.** Empat persona lama tidak dipecah, hanya
+ditambah isinya; tiga persona baru dengan nama pendek:
+- Commuter: KRL, MRT, LRT, Halte TransJakarta, + Bus kota Bodetabek
+- Driver: Gerbang tol, Hindari ganjil-genap, + SPBU
+- Social & Vibe: Kafe, Restoran, Cepat saji, Mal, Hiburan
+- Zen: Taman/RTH, Udara bersih, Bebas banjir, Perpustakaan
+- Family (baru): pendidikan (PAUD/TK, SD, SMP, SMA/SMK, pesantren, kampus, bimbel), ibadah (masjid, gereja,
+  pura, vihara, klenteng), kebutuhan harian (pasar, supermarket, minimarket, ATM, pos), taman bermain
+- Wellness (baru): RS, puskesmas/klinik, apotek, gym, gelanggang olahraga & lapangan, kolam renang,
+  trotoar & akses kursi roda
+- Investor (baru): zona RDTR cocok hunian, KDB/KLB, proyek infrastruktur rencana (Mesin Waktu)
+Subpreferensi = dropdown berisi centang di dialog awal dan panel Persona, hanya di sesi (BR-6). Data fasilitas
+baru ditarik dari OSM (`data/scripts/tarik_fasilitas.py`, rencana B; boleh menurut Farrel asal rencananya jelas).
+Mengubah parameter `/api/inspect` dan `/api/search`: perlu dicatat di SISTEM.md bagian 2 dan SRS.
+
+**Fase 7:** Mode Newbie/Pro (spesifikasi di atas) memakai menu Panduan per fitur yang sudah ada.
+

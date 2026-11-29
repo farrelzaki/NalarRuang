@@ -9,11 +9,12 @@ import type { AksesLahanMasuk, AksesLahanProps, HasilSearch, JenisAkses, JenisZo
 import type { Bahasa } from '@/lib/bahasa';
 import * as gaya from './gaya';
 import { simpanTampilan, tampilanTerakhir } from './tampilan';
-import { ATRIBUSI_DATA, isiPopupRdtr, isiPopupUmum, popupHtml, ponsel, tr, warnaEkosistem, type IsiPopup } from './isiPeta';
+import { ATRIBUSI_DATA, htmlPinListing, isiPopupRdtr, isiPopupUmum, popupHtml, ponsel, tr, warnaEkosistem, type IsiPopup } from './isiPeta';
 import { AlatLahan, LapisanKapasitas, type ModeLahan } from './GambarLahan';
 import { AlatZona, type TeksZona } from './ZonaLahan';
 import { AlatAkses, type TeksAkses } from './AksesLahan';
 import { GAYA_PETA, mapLibreBolehDipakai, muatPluginLeaflet } from './maplibre';
+import type { PerumahanFeatureCollection } from '@/types/perumahan';
 
 export type TitikPeta = { lat: number; lng: number };
 
@@ -48,6 +49,9 @@ export type PropsPeta = {
     onLihatDetail: (t: TitikPeta) => void;
     onPilihTop3: (i: number) => void;
     onBatasPeta?: () => void;
+    /** Listing rumah (FR-24): penanda tiap listing; `baru` = lokasi listing yang sedang dipasang. */
+    listing?: { fitur: PerumahanFeatureCollection; aktif: number | null; baru: TitikPeta | null } | null;
+    onPilihListing?: (id: number) => void;
     /** Uji Lahan (FR-23): mode alat gambar; kunci baru = mulai ulang gambar. null = alat mati. */
     alatLahan?: { mode: ModeLahan; kunci: number } | null;
     /** Ubah angka ini untuk menutup poligon yang sedang digambar (tombol Selesai). */
@@ -399,6 +403,24 @@ export default function PetaExplorer(props: Props) {
         const b = L.geoJSON(props.isochrone).getBounds();
         if (b.isValid()) m.fitBounds(b, { ...padding(), maxZoom: 16, animate: true });
     }, [props.isochrone]);
+
+    const grupListing = useRef<L.LayerGroup | null>(null);
+    useEffect(() => {
+        const m = peta.current;
+        if (!m) return;
+        grupListing.current ??= L.layerGroup().addTo(m);
+        const g = grupListing.current;
+        g.clearLayers();
+        const l = props.listing;
+        if (!l) return;
+        l.fitur.features.forEach((f) => {
+            const [lng, lat] = f.geometry.coordinates;
+            L.marker([lat, lng], { icon: L.divIcon({ className: '', html: htmlPinListing(f.properties.tipe, l.aktif === f.properties.id), iconSize: [30, 30], iconAnchor: [15, 30] }), zIndexOffset: l.aktif === f.properties.id ? 500 : 0 })
+                .on('click', () => panggil.current.onPilihListing?.(f.properties.id))
+                .addTo(g);
+        });
+        if (l.baru) L.marker([l.baru.lat, l.baru.lng], { icon: L.divIcon({ className: '', html: htmlPinListing('rumah', true, true), iconSize: [30, 30], iconAnchor: [15, 30] }), interactive: false }).addTo(g);
+    }, [props.listing]);
 
     const ruteTerpaskan = useRef<unknown>(null);
     useEffect(() => {

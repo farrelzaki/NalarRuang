@@ -5,8 +5,8 @@ import { teksServer, useBahasa } from '@/lib/bahasa';
 import { cx, PERSONA, PERSONA_IDS } from '@/lib/nalar';
 import { Ikon, Keadaan } from './Dasar';
 
-/** Mode pencarian (T-060): 'lokasi' mencari tempat saja, 'rekomendasi' mencari kawasan sesuai persona (Top 3). */
-export type ModeCari = 'lokasi' | 'rekomendasi';
+/** Mode pencarian (T-060): 'lokasi' mencari tempat saja, 'rekomendasi' kawasan sesuai persona (Top 3), 'rumah' listing FR-24. */
+export type ModeCari = 'lokasi' | 'rekomendasi' | 'rumah';
 
 type SearchBarProps = {
     mode: ModeCari;
@@ -33,7 +33,8 @@ export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute
         e.preventDefault();
         if (nilai.trim()) onCari(nilai.trim());
     };
-    const placeholder = mode === 'lokasi' ? t('Cari nama tempat atau daerah...', 'Search a place or area...') : t('Cari kawasan ideal untukmu...', 'Find areas that suit you...');
+    const placeholder =
+        mode === 'lokasi' ? t('Cari nama tempat atau daerah...', 'Search a place or area...') : mode === 'rumah' ? t('Cari rumah dijual atau disewa...', 'Find homes for sale or rent...') : t('Cari kawasan ideal untukmu...', 'Find areas that suit you...');
     return (
         <form className="nr-search nr-float" role="search" onSubmit={kirim} data-tur="cari">
             <Ikon name={memuat ? 'loader-circle' : 'search'} size={16} className={memuat ? 'nr-spin' : undefined} />
@@ -43,7 +44,7 @@ export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute
                 style={{ width: `${Math.max(placeholder.length, nilai.length) + 1}ch` }}
                 value={nilai}
                 onChange={(e) => onUbah(e.target.value)}
-                aria-label={mode === 'lokasi' ? t('Cari lokasi', 'Search a location') : t('Cari rekomendasi kawasan hunian', 'Search residential area recommendations')}
+                aria-label={mode === 'lokasi' ? t('Cari lokasi', 'Search a location') : mode === 'rumah' ? t('Cari listing rumah', 'Search home listings') : t('Cari rekomendasi kawasan hunian', 'Search residential area recommendations')}
                 role="combobox"
                 aria-expanded={false}
                 aria-autocomplete="list"
@@ -71,6 +72,17 @@ export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute
                 >
                     <Ikon name="star" size={15} strokeWidth={2.4} />
                     <span className="nr-search__opsi-teks">Persona</span>
+                </button>
+                <button
+                    type="button"
+                    className="nr-search__opsi"
+                    aria-pressed={mode === 'rumah'}
+                    aria-label={t('Cari rumah dijual atau disewa', 'Search homes for sale or rent')}
+                    title={t('Rumah: listing dijual/disewa dari penjual', 'Homes: listings for sale or rent from sellers')}
+                    onClick={() => onMode('rumah')}
+                >
+                    <Ikon name="house" size={15} strokeWidth={2.4} />
+                    <span className="nr-search__opsi-teks">{t('Rumah', 'Homes')}</span>
                 </button>
             </span>
             <button type="button" data-tur="filter" className="nr-search__btn" aria-pressed={filterTerbuka} aria-label={t('Pilih kota dan persona', 'Choose city and persona')} title={t('Pilih kota dan persona', 'Choose city and persona')} onClick={onToggleFilter}>

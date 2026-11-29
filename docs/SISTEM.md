@@ -53,7 +53,7 @@ Mengikuti SRS 5.5.
 | Commute Simulator | `CommuteService` | toggle di search bar, Pin A/B | 1.4.5 |
 | Backend & API | skema, endpoint, optimasi query | — | 1.4.6 |
 | Uji Lahan (FR-23) | `POST /api/lahan`, `KapasitasLahan` | tombol Uji Lahan, alat gambar `Map/GambarLahan.ts`, penyunting zona `Map/ZonaLahan.ts`, 3D `Map/Lahan3D.ts` (three.js, dimuat malas), `PanelLahan`, `PanelLayerLahan`, `Pratinjau3D`; revisi TestFit 22 Nov 2026: logika murni di `lib/` (`riwayat`, `proyekLahan`, `layerLahan`, `batasLahan`, `penempatan`, `ekstrusi3d`, `berkasLahan`, `skemaLahan`, `laporanLahan`, dites `npm run test:js`), ekspor `Map/EksporLahan.ts` | — (tambahan 16–22 Nov 2026) |
-| Listing Properti (FR-24) | `PerumahanController` (`simpan`, `cari`, `hapus`) | halaman demo `/demo-perumahan` (`Pages/PerumahanDemo.tsx`), belum ditautkan dari Landing/menu utama | — (tambahan 23–26 Nov 2026, disetujui PM dan tim) |
+| Listing Properti (FR-24) | `PerumahanController` (`simpan`, `cari`, `hapus`) | panel `Components/PanelListing.tsx` di peta utama (mode cari "Rumah"; sejak 29 Nov 2026 menggantikan demo `/demo-perumahan`) | — (tambahan 23–26 Nov 2026, disetujui PM dan tim) |
 
 ### Preferensi persona
 
@@ -221,8 +221,10 @@ nama tempat di Point Inspector.
   mengunggah lokasi + kontak WA + harga indikatif tanpa transaksi/pembayaran apa pun, dikelola tanpa akun lewat
   `token_kelola` sekali-tampil (hash-nya saja yang disimpan di `listing_perumahan.token_kelola_hash`) yang dipakai
   untuk menghapus listing sendiri. Listing kedaluwarsa otomatis 90 hari. Belum ada moderasi, verifikasi WA, atau
-  penilaian persona untuk listing — lihat `docs/RENCANA.md` TBD-12 untuk yang belum dikerjakan. Halaman demo
-  `/demo-perumahan` belum ditautkan ke Landing/menu utama (keputusan terpisah, belum diambil).
+  penilaian persona untuk listing — lihat `docs/RENCANA.md` TBD-12 untuk yang belum dikerjakan. Sejak 29 Nov 2026
+  listing tampil di peta utama lewat mode cari "Rumah" (evaluasi tim); `/demo-perumahan` dipensiunkan. Pencarian
+  memakai `GET /api/perumahan/cari` dengan bbox seluruh Jabodetabek, lalu teks/tipe/harga disaring di klien
+  (kontrak tidak berubah).
 - Bentuk respons semua endpoint di atas dites di `tests/Feature/ApiTest.php` (Uji Lahan: `tests/Feature/LahanTest.php`,
   Listing Properti: `tests/Feature/PerumahanTest.php`).
 

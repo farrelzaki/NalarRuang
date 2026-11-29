@@ -170,8 +170,8 @@ Cara coba: `php artisan migrate`, lalu buka `/demo-perumahan` atau `POST /api/pe
 respons berisi `token_kelola` yang dipakai untuk `DELETE /api/perumahan/{id}`.
 
 **Belum dikerjakan:** moderasi sungguhan (spam/listing palsu), verifikasi kontak WA, skor persona
-untuk listing (belum nyambung ke Top 3/Point Inspector), dan menautkan `/demo-perumahan` ke
-alur produk (menu/Landing) bila PM mau fitur ini tampil ke pengguna akhir, bukan cuma demo.
+untuk listing (belum nyambung ke Top 3/Point Inspector). Sejak 29 Nov 2026 listing tampil di peta
+utama (mode cari "Rumah"); `/demo-perumahan` dipensiunkan.
 
 **Mengapa ini bukan sekadar tambahan fitur biasa:**
 - SRS Business Rule 4 — *"sistem tidak melakukan pengumpulan data primer"* — penjual yang
