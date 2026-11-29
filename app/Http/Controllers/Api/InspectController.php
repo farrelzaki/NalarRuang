@@ -170,7 +170,7 @@ class InspectController extends Controller
         );
 
         $permukiman = DB::selectOne(
-            "SELECT nama FROM fitur_peta WHERE jenis = 'legal' AND nama IS NOT NULL
+            "SELECT nama FROM fitur_peta WHERE layer_id = 'permukiman' AND nama IS NOT NULL
              AND ST_DWithin(geom::geography, {$titik}::geography, 400)
              ORDER BY geom <-> {$titik} LIMIT 1",
             [$lng, $lat, $lng, $lat],

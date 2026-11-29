@@ -57,7 +57,7 @@ class ApiTest extends TestCase
 
     public function test_daftar_layer_dan_data_layer(): void
     {
-        $this->getJson('/api/layers')->assertOk()->assertJsonCount(9)->assertJsonStructure([['layer_id', 'nama', 'warna']]);
+        $this->getJson('/api/layers')->assertOk()->assertJsonCount(7)->assertJsonStructure([['layer_id', 'nama', 'warna']]);
 
         $this->getJson('/api/layers/mobilitas')
             ->assertOk()
@@ -65,6 +65,9 @@ class ApiTest extends TestCase
             ->assertJsonStructure(['features' => [['type', 'geometry', 'properties' => ['jenis']]]]);
 
         $this->getJson('/api/layers/tidak_ada')->assertNotFound();
+        // Legalitas Lahan dihapus atas keputusan PM (29 Nov 2026).
+        $this->getJson('/api/layers/legalitas')->assertNotFound();
+        $this->getJson('/api/layers/persil')->assertNotFound();
     }
 
     public function test_search_selalu_tepat_tiga(): void

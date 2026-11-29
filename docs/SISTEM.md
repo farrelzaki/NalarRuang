@@ -18,7 +18,7 @@ laptop tim; **aplikasi** hanya membaca hasilnya.
 
  Overpass API ─┐                            Browser
  InaRISK/DEMNAS├─> QGIS ──> GeoJSON ──┐       React + Leaflet  (resources/js)
- ATR/BPN, GTFS ┘   bersihkan,          │          │  Inertia (halaman)
+ RDTR, GTFS    ┘   bersihkan,          │          │  Inertia (halaman)
                    standarkan atribut, │          │  fetch JSON (layer, search, ...)
                    samakan SRID        │          ▼
                                        │     Laravel
@@ -117,10 +117,13 @@ berbeda, itu bug.
 | Skor persona | Bilangan bulat 0–3. `null` = data tidak lengkap, **bukan** 0. |
 | Galat | HTTP status yang sesuai + `{ "message": "..." }` |
 
-ID layer (usulan): `historis_risiko`, `ekosistem`, `inklusivitas`,
-`mobilitas`, `mesin_waktu`, `legalitas`. Nama tampilan mengikuti desain final:
-Historis & Risiko, Ekosistem Mikro, Inklusivitas, Mobilitas & Transit, Mesin
-Waktu, Legalitas Lahan.
+ID layer: `historis_risiko`, `ekosistem`, `kualitas_udara`, `inklusivitas`,
+`mobilitas`, `mesin_waktu`. Nama tampilan: Historis & Risiko, Ekosistem Mikro,
+Kualitas Udara, Inklusivitas, Mobilitas & Transit, Mesin Waktu. Layer
+`legalitas` (dan aliasnya `persil`) **dihapus** atas keputusan PM, 29 Nov 2026:
+`/api/layers/legalitas` kini 404. Batas permukiman OSM yang dulu ada di layer itu
+disimpan sebagai `layer_id = 'permukiman'` (tidak tampil di peta), hanya untuk
+nama tempat di Point Inspector.
 
 ### Endpoint
 

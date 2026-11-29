@@ -197,7 +197,7 @@ Checkpoint dan approval:
 | T-038 | Peta | Ekosistem: tambah RTH/taman (Zen), mal, perpustakaan | [x] 23 Okt (perpustakaan OSM; mal sudah ada; Zen tidak menghitung makam & lapangan golf) |
 | T-039 | Peta | Mesin Waktu: bercak ungu acak | [x] 23 Okt |
 | T-040 | Peta | Mesin Waktu 2030 hanya MRT & Tol Cikampek Selatan, garis putus-putus, tol merah | [x] 23 Okt (MRT 2029, tol 2030; warna MRT menunggu T-030) |
-| T-041 | Peta | Legalitas lahan dari ATR/BPN | [ ] Butuh (situs ATR/BPN diblokir WAF; tidak di-scrape paksa) |
+| T-041 | Peta | Legalitas lahan dari ATR/BPN | [-] Dibatalkan 29 Nov: layer Legalitas dihapus atas keputusan PM |
 | T-042 | Peta | Simulator rute gaya Google Maps: langkah perjalanan, peta lin yang dilalui saja, ojol Rp15.000 bila first/last mile tanpa transum | [x] 23 Okt (ojol bila jalan kaki > 1 km/1,5 km rute; stasiun sampai 12 km) |
 | T-043 | Peta | Ikon pengaturan di kolom cari harus selalu tampil | [x] 23 Okt |
 | T-044 | Peta | Penjelasan cara kerja kolom cari (dijawab di komentar) | [x] 23 Okt (jawaban dikirim ke pengguna) |

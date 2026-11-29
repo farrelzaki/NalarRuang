@@ -108,6 +108,10 @@ Commit `c143594`, `61a1ed3` (25 Okt), `2ed7280` (26 Okt), `69cae69` (31 Okt), `e
 
 ## Perlu ditinjau dari perubahan 31 Okt – 1 Nov
 
+> **29 Nov 2026:** layer Legalitas Lahan (termasuk data persil ATR/BPN) dihapus atas keputusan PM, jadi poin 1
+> dan bagian `persil` di poin 2 tidak berlaku lagi. Peta kembali enam layer (dengan Kualitas Udara);
+> SRS direvisi ke v1.7 (FR-03: Kualitas Udara menggantikan Legalitas Lahan).
+
 1. **Data persil tidak ada di repo.** Tidak ada seeder yang memuat `layer_id = 'persil'`; berkas
    `data/geojson/hak_tanah_DKI_Jakarta/...` hanya di laptop anggota. Di Heroku layer Legalitas masih
    menampilkan poligon permukiman OSM + zona RDTR, tetapi dengan judul "Hak Tanah Terdaftar" dan nilai

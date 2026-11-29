@@ -30,9 +30,8 @@ const JENIS_LABEL: Record<string, [string, string]> = {
     akses: ['Akses disabilitas', 'Disability access'], trotoar: ['Trotoar', 'Sidewalk'], krl: ['Jalur KRL', 'KRL line'], mrt: ['Jalur MRT', 'MRT line'],
     lrt: ['Jalur LRT', 'LRT line'], stasiun: ['Stasiun', 'Station'], halte: ['Halte', 'Bus stop'], tol: ['Gerbang tol', 'Toll gate'],
     ganjil_genap: ['Ruas ganjil-genap', 'Odd-even road'], bus: ['Rute bus kota', 'City bus route'], udara: ['Kualitas udara', 'Air quality'],
-    proyek: ['Proyek infrastruktur', 'Infrastructure project'], stasiun_rencana: ['Stasiun rencana', 'Planned station'], legal: ['Bidang Tanah BPN', 'BPN Land Parcel'],
-    rdtr: ['Rencana Detail Tata Ruang', 'Detailed Spatial Plan'], persil: ['Bidang Tanah (ATR/BPN)', 'Land Parcel (ATR/BPN)'],
-    legalitas: ['Bidang Tanah (ATR/BPN)', 'Land Parcel (ATR/BPN)'],
+    proyek: ['Proyek infrastruktur', 'Infrastructure project'], stasiun_rencana: ['Stasiun rencana', 'Planned station'],
+    rdtr: ['Rencana Detail Tata Ruang', 'Detailed Spatial Plan'],
 };
 
 const ISTILAH_EN: Record<string, string> = {
@@ -97,7 +96,7 @@ export function warnaEkosistem(f: Feature): string {
     return '#0284c7';
 }
 
-/** Isi popup per fitur: [jenis, judul, isi, sumber]. Layer RDTR dan Legalitas punya susunan sendiri. */
+/** Isi popup per fitur: [jenis, judul, isi, sumber]. Layer RDTR punya susunan sendiri. */
 export type IsiPopup = [string, string, string, string];
 
 export function isiPopupUmum(p: Record<string, any>): IsiPopup {
@@ -110,45 +109,9 @@ export function isiPopupRdtr(p: Record<string, any>): IsiPopup {
     return [tr('Rencana Detail Tata Ruang', 'Detailed Spatial Plan'), namaZona, `${tr('Kode Zona', 'Zone Code')}: ${kodeZona}`, `${tr('Sumber', 'Source')}: Satu Data DKI Jakarta`];
 }
 
-export function isiPopupLegal(p: Record<string, any>, idFitur?: unknown): IsiPopup {
-    const nibRaw = p.NIB ?? p.nib ?? p.NIB_1 ?? p.nib_1 ?? p.KODNIB ?? p.kodnib ?? p.NO_BIDANG ?? p.no_bidang ?? p.NOP ?? p.nop;
-    const nibText = nibRaw && String(nibRaw).trim() !== '' && String(nibRaw) !== '0' ? String(nibRaw) : null;
-    const idBidang = p.id ?? idFitur ?? p.OBJECTID ?? p.objectid;
-    const judulText = nibText ? `NIB: ${nibText}` : idBidang ? `Bidang Tanah #${idBidang}` : tr('Bidang Tanah BPN', 'BPN Land Parcel');
-
-    const namaZonaRaw = p.NAMZON_1 ?? p.namzon_1 ?? p.NAMZON ?? p.namzon ?? p.NAMOBJ ?? p.namobj ?? p.ZONA ?? p.zona;
-    const kodeZonaRaw = p.KODSZN_1 ?? p.kodszn_1 ?? p.KODZON_1 ?? p.kodzon_1 ?? p.KODZON ?? p.kodzon;
-    let zonaFormatted: string | null = null;
-    if (namaZonaRaw && String(namaZonaRaw).toLowerCase() !== 'bidang tanah') {
-        const namaClean = istilah(String(namaZonaRaw).trim());
-        zonaFormatted = kodeZonaRaw ? `${namaClean} (${kodeZonaRaw})` : namaClean;
-    }
-
-    const statusHak = p.HAK ?? p.hak ?? p.TIPE_HAK ?? p.tipe_hak ?? p.JNS_HAK ?? p.jns_hak ?? p.STATUS_HAK ?? p.status_hak;
-    const hakText = statusHak ? String(statusHak) : tr('Hak Milik / Terdaftar', 'Registered Right');
-
-    const luasVal = p.LUASHA ?? p.luasha ?? p.LUAS ?? p.luas ?? p.LUAS_M2 ?? p.luas_m2 ?? p['SHAPE.AREA'] ?? p.shape_area;
-    const luasText = luasVal ? `${typeof luasVal === 'number' ? luasVal.toFixed(4) : luasVal} ${typeof luasVal === 'number' && luasVal < 500 ? 'ha' : 'm²'}` : null;
-
-    const kelurahan = p.WADMKD ?? p.wadmkd ?? p.Kelurahan ?? p.kelurahan;
-    const kecamatan = p.WADMKC ?? p.wadmkc ?? p.Kecamatan ?? p.kecamatan;
-    const kota = p.WADMKK ?? p.wadmkk ?? p.Kota ?? p.kota;
-
-    const rincian: string[] = [`Hak: ${hakText}`];
-    if (zonaFormatted) rincian.push(`Zona: ${zonaFormatted}`);
-    if (luasText) rincian.push(`Luas: ${luasText}`);
-    const lokasi = [kelurahan, kecamatan, kota].filter(Boolean).map((x) => String(x).trim()).filter(Boolean).join(', ');
-    if (lokasi) rincian.push(`Lokasi: ${lokasi}`);
-
-    const sumberText = p.sumber ?? p.SUMBER ?? tr('Hasil pencarian manual tim', 'Manually compiled by team');
-
-    return [tr('Bidang Tanah (ATR/BPN)', 'Land Parcel (ATR/BPN)'), judulText, rincian.join('\n'), `${tr('Sumber', 'Source')}: ${sumberText}`];
-}
-
 /** Isi popup sesuai layer asal fitur. */
 export function isiPopup(layer: string, p: Record<string, any>, idFitur?: unknown): IsiPopup {
     if (layer === 'rdtr') return isiPopupRdtr(p);
-    if (layer === 'legalitas' || layer === 'persil') return isiPopupLegal(p, idFitur);
     return isiPopupUmum(p);
 }
 

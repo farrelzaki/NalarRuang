@@ -22,7 +22,6 @@ type Apa = any;
 const PUSAT: [number, number] = [106.81, -6.43];
 const ZOOM_AWAL = 12;
 const BATAS_PETA: [[number, number], [number, number]] = [[106.15, -6.85], [107.35, -5.85]];
-const ZOOM_LEGALITAS = 13;
 
 const SLOT = ['poligon', 'garis', 'titik', 'stasiun', 'seleksi', 'rute', 'atas'] as const;
 type Slot = (typeof SLOT)[number];
@@ -191,12 +190,6 @@ function definisiLayer(k: LayerKey): DefLayer[] {
             return [
                 L('isi', 'poligon', true, { type: 'fill', filter: poligon, paint: { 'fill-color': ['get', '_warna'], 'fill-opacity': 0.45 } }),
                 L('tepi', 'poligon', false, { type: 'line', paint: { 'line-color': '#475569', 'line-width': 1, 'line-opacity': 0.8 } }),
-            ];
-        case 'legalitas':
-        case 'persil':
-            return [
-                L('isi', 'poligon', true, { type: 'fill', filter: poligon, paint: { 'fill-color': '#8b5cf6', 'fill-opacity': 0.35 } }),
-                L('tepi', 'poligon', false, { type: 'line', paint: { 'line-color': '#6d28d9', 'line-width': 1.2, 'line-opacity': 0.85 } }),
             ];
         default:
             return [];
@@ -440,16 +433,6 @@ export default function PetaMapLibre(props: Props) {
                     }
                 });
 
-                // Legalitas dimuat per layar mulai zoom 13 (setara zoom 14 Leaflet).
-                m.on('moveend', () => {
-                    const pp = panggil.current;
-                    if (m.getZoom() < ZOOM_LEGALITAS || !(pp.aktif?.legalitas ?? true) || popup.current?.isOpen?.()) return;
-                    const b = m.getBounds();
-                    const bbox = `${b.getWest().toFixed(6)},${b.getSouth().toFixed(6)},${b.getEast().toFixed(6)},${b.getNorth().toFixed(6)}`;
-                    pp.onBboxChange?.('legalitas', bbox);
-                    pp.onBboxChange?.('persil', bbox);
-                });
-
                 const kelasZoom = () => {
                     const z = m.getZoom();
                     wadah.current?.classList.toggle('nr-zoom-jauh', z < 12);
@@ -540,9 +523,7 @@ export default function PetaMapLibre(props: Props) {
         if (!m || !siap) return;
         const semua = new Set<LayerKey>([...(Object.keys(tergambar.current) as LayerKey[]), ...(Object.keys(props.layer) as LayerKey[])]);
         for (const k of semua) {
-            let fc = props.layer[k];
-            // Data Legalitas juga disimpan di kunci "persil" (alias); jangan digambar dua kali.
-            if (k === 'persil' && fc && fc === props.layer.legalitas) fc = undefined;
+            const fc = props.layer[k];
             const ada = Boolean(fc?.features?.length);
             const defs = definisiLayer(k);
             if (!ada) {

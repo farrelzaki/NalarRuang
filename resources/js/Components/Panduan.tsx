@@ -92,8 +92,8 @@ const LANGKAH: Langkah[] = [
         ikon: 'layers',
         judul: ['Layer data', 'Data layers'],
         isi: [
-            'Nyalakan Historis & Risiko, Ekosistem Mikro, Kualitas Udara, Inklusivitas, Mobilitas & Transit, Mesin Waktu, dan Legalitas Lahan sesuai yang ingin kamu lihat.',
-            'Turn on History & Risk, Micro Ecosystem, Air Quality, Inclusivity, Mobility & Transit, Time Machine, and Land Legality as needed.',
+            'Nyalakan Historis & Risiko, Ekosistem Mikro, Kualitas Udara, Inklusivitas, Mobilitas & Transit, dan Mesin Waktu sesuai yang ingin kamu lihat.',
+            'Turn on History & Risk, Micro Ecosystem, Air Quality, Inclusivity, Mobility & Transit, and Time Machine as needed.',
         ],
         syarat: 'klik',
         tugas: ['Klik tombol Layer yang menyala untuk melihat daftar layer.', 'Click the highlighted Layer button to see the layer list.'],

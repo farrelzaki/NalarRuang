@@ -43,7 +43,6 @@ export const banjirTingkat = (tingkat: number): PathOptions => ({
 /** Genangan nyata banjir Januari 2020 (BNPB): biru, agar beda dari indeks bahaya InaRISK yang merah. */
 export const genangan: PathOptions = { color: '#1d4ed8', weight: 1, opacity: 0.7, fillColor: '#1d4ed8', fillOpacity: 0.35 };
 export const rth: PathOptions = { color: '#22c55e', weight: 1, opacity: 0.9, fillColor: '#22c55e', fillOpacity: 0.25 };
-export const legal: PathOptions = { color: '#6d28d9', weight: 1.2, opacity: 0.85, fillColor: '#8b5cf6', fillOpacity: 0.35 };
 export const terpilih: PathOptions = { color: '#0f1b3d', weight: 2.5, opacity: 1, fillColor: '#0f1b3d', fillOpacity: 0.08 };
 export const top3: PathOptions = { color: '#0f1b3d', weight: 2.5, opacity: 1, fillColor: '#0f1b3d', fillOpacity: 0.08 };
 /** Kualitas udara per kelurahan (T-057): hijau relatif bersih, kuning sedang, oranye relatif tercemar, merah berbahaya. */
@@ -138,13 +137,5 @@ export function gayaRdtr(zona?: string): PathOptions {
     };
 }
 
-/** Styling Poligon Persil Lahan (BPN) Ungu */
-export const gayaPersil: PathOptions = {
-    fillColor: '#8b5cf6',
-    fillOpacity: 0.35,
-    color: '#6d28d9',
-    weight: 1.2,
-    opacity: 0.85,
-};
 /** Jangkauan waktu tempuh titik (isochrone, T-056): biru, beda dari seleksi wilayah navy. */
 export const isochrone = { color: '#2563eb', weight: 2.25, opacity: 0.9, fillColor: '#3b82f6', fillOpacity: 0.2 };

@@ -90,7 +90,6 @@ function IsiLegenda() {
     const baris: [Dwi, Simbol[], Dwi | null][] = [
         [['Historis & Risiko', 'History & Risk'], ['banjir-1', 'banjir-2', 'banjir-3', 'genangan'], ['Kerawanan banjir menurut bentuk lahan, makin pekat makin rawan (merah); pernah tergenang Januari 2020 (biru).', 'Flood susceptibility from landform, darker is more prone (red); flooded in January 2020 (blue).']],
         [['Ekosistem Mikro', 'Micro Ecosystem'], ['hijau'], ['Ruang hijau, taman & fasilitas gaya hidup (hijau).', 'Green space, parks & lifestyle amenities (green).']],
-        [['Legalitas Lahan', 'Land Legality'], ['legal'], ['Pemetaan zona bidang tanah legal (ungu).', 'Legal land parcel zones (purple).']],
         [['Mobilitas & Transit', 'Mobility & Transit'], ['mrt', 'krl-bogor', 'krl-rangkas', 'krl-cikarang', 'krl-tangerang', 'krl-priok', 'krl-bandara', 'lrt', 'lrt-jabodebek', 'brt', 'stasiun', 'halte-brt', 'halte', 'tol', 'gg'], null],
         [['Mesin Waktu', 'Time Machine'], ['waktu', 'waktu-tol', 'waktu-stasiun'], ['Infrastruktur masa depan, garis putus-putus: MRT/LRT (oranye) & tol (merah); lingkaran = stasiun rencana.', 'Future infrastructure, dashed: MRT/LRT (orange) & toll road (red); circle = planned station.']],
         [['Inklusivitas', 'Inclusivity'], ['trotoar', 'akses'], ['Trotoar layak (biru putus-putus) & titik akses disabilitas (biru).', 'Proper sidewalks (dashed blue) & disability access points (blue).']],

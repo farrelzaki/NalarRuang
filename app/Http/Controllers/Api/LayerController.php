@@ -20,9 +20,7 @@ class LayerController extends Controller
         'inklusivitas'    => ['nama' => 'Inklusivitas', 'warna' => '#0ea5e9'],
         'mobilitas'       => ['nama' => 'Mobilitas & Transit', 'warna' => '#f97316'],
         'mesin_waktu'     => ['nama' => 'Mesin Waktu', 'warna' => '#a855f7'],
-        'legalitas'       => ['nama' => 'Legalitas Lahan', 'warna' => '#8b5cf6'],
         'rdtr'            => ['nama' => 'RDTR DKI Jakarta 2022', 'warna' => '#eab308'],
-        'persil'          => ['nama' => 'Hak Atas Tanah (Persil BPN)', 'warna' => '#0284c7'],
     ];
 
     public function index(): JsonResponse
@@ -91,15 +89,10 @@ class LayerController extends Controller
         }
 
         // Layer poligon besar yang membutuhkan BBOX Filtering
-        $isLargePolygons = in_array($layerId, ['legalitas', 'persil', 'rdtr']);
-        
-        $targetLayerIds = in_array($layerId, ['legalitas', 'persil']) 
-            ? ['persil', 'legalitas'] 
-            : [$layerId];
+        $isLargePolygons = $layerId === 'rdtr';
 
-        $inPlaceholders = implode(',', array_fill(0, count($targetLayerIds), '?'));
-        $kondisi = ["layer_id IN ({$inPlaceholders})"];
-        $nilai = $targetLayerIds;
+        $kondisi = ['layer_id = ?'];
+        $nilai = [$layerId];
 
         // BBOX Filtering untuk layer poligon berat
         if ($bbox = $request->query('bbox')) {
@@ -157,10 +150,10 @@ class LayerController extends Controller
                         || str_contains($statusRaw, 'planned');
 
                     $defaultProps = [
-                        'jenis' => $b->jenis ?? 'legalitas',
+                        'jenis' => $b->jenis,
                         'nama' => $b->nama,
                         'tahun' => $b->tahun,
-                        'sumber' => $b->sumber ?? 'ATR/BPN DKI Jakarta',
+                        'sumber' => $b->sumber,
                     ];
 
                     if (in_array($layerId, ['mobilitas', 'mesin_waktu'], true)) {

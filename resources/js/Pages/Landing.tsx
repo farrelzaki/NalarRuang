@@ -144,10 +144,9 @@ export default function Landing() {
                                 { judul: t('Rencana kawasan', 'Area plans'), lapis: t('Mesin Waktu', 'Time Machine'), src: '/images/foto-aerial-jakarta.jpg', tinggi: 236 },
                             ],
                             [
-                                { judul: t('Legalitas Lahan', 'Land Legality'), src: '/images/foto-legalitas-lahan.png', posisi: 'center 20%', tinggi: 260 },
                                 { judul: t('Mobilitas & Transit', 'Mobility & Transit'), src: '/images/foto-mobilitas-dan-transit.jpeg', tinggi: 290 },
                                 { judul: t('Taman & ruang hijau', 'Parks & green space'), lapis: t('Ekosistem Mikro', 'Micro Ecosystem'), src: '/images/landing-page-card-zen.jpeg', posisi: 'center 80%', tinggi: 250 },
-                                { judul: t('Kualitas udara', 'Air quality'), lapis: t('Historis & Risiko', 'History & Risk'), src: '/images/foto-interior-malam.jpg', tinggi: 236 },
+                                { judul: t('Kualitas Udara', 'Air Quality'), src: '/images/foto-interior-malam.jpg', tinggi: 236 },
                             ],
                         ]}
                     />
@@ -172,7 +171,7 @@ export default function Landing() {
                     <div style={{ marginTop: 64 }}>
                         <KartuLangkah
                             langkah={[
-                                { no: '01', judul: t('Kumpulkan', 'Collect'), teks: t('Data publik mentah dihimpun dari OpenStreetMap, InaRISK, dan ATR/BPN.', 'Raw public data is gathered from OpenStreetMap, InaRISK, and ATR/BPN.'), foto: '/images/foto-aerial-jakarta.jpg' },
+                                { no: '01', judul: t('Kumpulkan', 'Collect'), teks: t('Data publik mentah dihimpun dari OpenStreetMap, InaRISK, dan RDTR DKI.', 'Raw public data is gathered from OpenStreetMap, InaRISK, and the Jakarta RDTR.'), foto: '/images/foto-aerial-jakarta.jpg' },
                                 { no: '02', judul: t('Olah', 'Process'), teks: t('Pembersihan dan penataan struktur data di QGIS menjadi enam layer spasial.', 'Data is cleaned and structured in QGIS into six spatial layers.'), foto: '/images/foto-legalitas-lahan.png' },
                                 { no: '03', judul: t('Hitung', 'Score'), teks: t('Interseksi spasial dan pembobotan skor persona (0–3 bintang).', 'Spatial intersection and persona score weighting (0–3 stars).'), foto: '/images/fitur-inspector.jpg' },
                                 {
@@ -205,8 +204,8 @@ export default function Landing() {
                             {
                                 q: t('Datanya dari mana?', 'Where does the data come from?'),
                                 a: t(
-                                    'Dari data terbuka: bahaya banjir InaRISK (BNPB) dan Pantau Banjir Jakarta, OpenStreetMap lewat Overpass API, jaringan KRL/MRT/LRT/TransJakarta dari Commute Data Platform dan GTFS TransJakarta, Biskita Trans Pakuan, serta BHUMI ATR/BPN.',
-                                    'From open data: InaRISK (BNPB) and Pantau Banjir Jakarta flood hazard, OpenStreetMap via the Overpass API, the KRL/MRT/LRT/TransJakarta network from Commute Data Platform and GTFS TransJakarta, Biskita Trans Pakuan, and BHUMI ATR/BPN.',
+                                    'Dari data terbuka: bahaya banjir InaRISK (BNPB) dan Pantau Banjir Jakarta, OpenStreetMap lewat Overpass API, jaringan KRL/MRT/LRT/TransJakarta dari Commute Data Platform dan GTFS TransJakarta, Biskita Trans Pakuan, serta zonasi RDTR DKI 2022.',
+                                    'From open data: InaRISK (BNPB) and Pantau Banjir Jakarta flood hazard, OpenStreetMap via the Overpass API, the KRL/MRT/LRT/TransJakarta network from Commute Data Platform and GTFS TransJakarta, Biskita Trans Pakuan, and the Jakarta 2022 RDTR zoning.',
                                 ),
                             },
                             {
@@ -255,7 +254,9 @@ export default function Landing() {
                                 a: t(
                                     `Peta interaktif kami menggunakan 6 tumpukan data spasial (layer) yang dapat Anda atur secara dinamis untuk mengevaluasi suatu kawasan secara holistik:
 
-                            Historis & Risiko: Memetakan tingkat bahaya banjir dari InaRISK (BNPB) dan kualitas udara (AQI) di sekitar kawasan.
+                            Historis & Risiko: Memetakan tingkat bahaya banjir dari InaRISK (BNPB) dan genangan banjir 2020 di sekitar kawasan.
+
+                            Kualitas Udara: Menampilkan rata-rata tahunan PM2.5 per kelurahan dari data satelit.
 
                             Ekosistem Mikro & Gaya Hidup: Menampilkan distribusi fasilitas umum, komersial, dan pusat aktivitas di sekitar kawasan hunian.
 
@@ -263,13 +264,13 @@ export default function Landing() {
 
                             Mobilitas & Transit: Memetakan stasiun KRL, MRT, dan LRT, halte TransJakarta dan Biskita, jalur rel, serta gerbang tol.
 
-                            Mesin Waktu (Future Planning): Memungkinkan Anda melihat proyeksi pembangunan tata ruang dan infrastruktur masa depan melalui fitur timeline slider.
-
-                            Legalitas Lahan: Memberi gambaran peruntukan lahan dari data batas persil Jakarta (hasil pencarian manual tim); Bodetabek masih memakai batas permukiman OSM.`,
+                            Mesin Waktu (Future Planning): Memungkinkan Anda melihat proyeksi pembangunan tata ruang dan infrastruktur masa depan melalui fitur timeline slider.`,
 
                                     `Our interactive map uses 6 spatial data layers that you can adjust dynamically to evaluate an area holistically:
 
-                            History & Risk: Maps flood hazard from InaRISK (BNPB) and air quality (AQI) around an area.
+                            History & Risk: Maps flood hazard from InaRISK (BNPB) and the 2020 floods around an area.
+
+                            Air Quality: Shows the annual average PM2.5 per kelurahan from satellite data.
 
                             Micro Ecosystem & Lifestyle: Displays the distribution of public facilities, commercial spots, and activity hubs around residential areas.
 
@@ -277,9 +278,7 @@ export default function Landing() {
 
                             Mobility & Transit: Maps KRL, MRT, and LRT stations, TransJakarta and Biskita stops, rail lines, and toll gates.
 
-                            Time Machine (Future Planning): Allows you to view spatial development projects and future infrastructure via a timeline slider feature.
-
-                            Land Legality: Gives an overview of land use from Jakarta parcel boundary data (manually compiled by the team); Bodetabek still uses OSM settlement boundaries.`
+                            Time Machine (Future Planning): Allows you to view spatial development projects and future infrastructure via a timeline slider feature.`
                                 )
                             }
                         ]}

@@ -95,6 +95,7 @@ Persetujuan Dokumen (Sign-off)
 | **Raden Mas Galih Pradityo (SA)** | 16 November 2026 | Penambahan fitur Uji Lahan (FR-23) yang disetujui PM: gambar batas lahan, lalu estimasi kapasitas rumah tapak, kos, atau apartemen dengan intensitas RDTR DKI 2022 bila tersedia. | 1.4 |
 | **Raden Mas Galih Pradityo (SA)** | 21 November 2026 | Disetujui PM. Uji Lahan (FR-23) diselaraskan dengan implementasi (pola tata letak, zona yang dapat disunting, ringkasan KDB/KLB/KDH/parkir, pratinjau 3D, gerbang kendaraan dan pintu gedung; antarmuka UI07). Area jangkauan jalan (isochrone) pada Point Inspector dicatat di FR-08, FR-09, dan UI03. Istilah KDB, KLB, KDH, RDTR, dan isochrone ditambahkan ke glosarium. | 1.5 |
 | **Raden Mas Galih Pradityo (SA)** | 22 November 2026 | Diajukan ke PM untuk disetujui. Uji Lahan (FR-23) diperluas atas permintaan SA: batas ukuran lahan dengan pemberitahuan, panel layer zona (kunci, sembunyi, urutan, sub-layer), prioritas dan penyesuaian antar zona, target jumlah, area larangan bangun (manual dan otomatis dari area rawan banjir), pengaturan parkir (sudut, jarak, Max Run), batal/ulang, tampilan 3D langsung di peta dan layar penuh, unduh/impor desain (.glb, .nalarruang.json, GeoJSON), simpan dan bandingkan skema, serta laporan CSV/PDF. Antarmuka UI07 diperbarui. Biaya, pro forma, dan harga properti tetap di luar cakupan. Tambahan 23 November 2026: tipe rumah pribadi (satu rumah tinggal dengan carport, kolam renang, taman, halaman, pagar dan gerbang, serta perkiraan kamar), serta ruang tangga dan lift pada gedung kos/apartemen bertingkat yang posisinya dapat digeser pengguna. Tambahan 26 November 2026: unduh gambar CAD (.dxf). | 1.6 |
+| **Farrel Muhammad Zaki (Backend)** | 29 November 2026 | Disetujui PM dan tim. Layer Legalitas Lahan dihapus karena tidak ada sumber status hak tanah yang terbuka; tempatnya di enam layer Visual Explorer (FR-03) diisi Kualitas Udara (rata-rata tahunan PM2.5 per kelurahan dari satelit), yang sudah dipakai untuk skor Zen. ATR/BPN dikeluarkan dari daftar sumber data (B07, D01). | 1.7 |
 
 # **1\. Pendahuluan**
 
@@ -139,7 +140,7 @@ Dokumen ini ditujukan bagi tim pengembang Kelompok 4 sebagai acuan teknis, Proje
 
 ## **1.4 Ruang Lingkup Produk**
 
-NalarRuang dikembangkan sebagai platform SIG analitik independen untuk mendukung personalisasi pencarian kawasan hunian ideal berdasarkan metrik preferensi gaya hidup pengguna. Ruang lingkup utama mencakup pemetaan enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, dan Legalitas Lahan) di wilayah Jabodetabek. Sistem ini mencakup Onboarding & Preferensi Persona Sesi (checkbox multi-pilih persona di awal sesi), Visual Explorer (eksplorasi peta multi-layer), Requirement Search (pencarian via search bar teks bebas/nama wilayah/checkbox), Smart Point Inspector dengan Persona Grading (skor bintang 0-3 berbasis empat persona beserta ringkasan otomatis), Commute Simulator (estimasi jarak, waktu tempuh, dan biaya, diakses via toggle pada search bar), Menu Utama (drawer berisi pengaturan preferensi, legenda, dan deskripsi aplikasi), serta Landing Page sebagai halaman pengantar menuju peta.
+NalarRuang dikembangkan sebagai platform SIG analitik independen untuk mendukung personalisasi pencarian kawasan hunian ideal berdasarkan metrik preferensi gaya hidup pengguna. Ruang lingkup utama mencakup pemetaan enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, dan Kualitas Udara) di wilayah Jabodetabek. Sistem ini mencakup Onboarding & Preferensi Persona Sesi (checkbox multi-pilih persona di awal sesi), Visual Explorer (eksplorasi peta multi-layer), Requirement Search (pencarian via search bar teks bebas/nama wilayah/checkbox), Smart Point Inspector dengan Persona Grading (skor bintang 0-3 berbasis empat persona beserta ringkasan otomatis), Commute Simulator (estimasi jarak, waktu tempuh, dan biaya, diakses via toggle pada search bar), Menu Utama (drawer berisi pengaturan preferensi, legenda, dan deskripsi aplikasi), serta Landing Page sebagai halaman pengantar menuju peta.
 
 Perlu dicatat bahwa cakupan pada dokumen ini mengikuti WBS terbaru Kelompok 4, yang telah mengalami pergeseran nilai utama dari fokus awal 'mengatasi asimetri informasi properti' (sebagaimana tercantum pada Project Charter) menjadi 'personalisasi pencarian kawasan hunian ideal berdasarkan preferensi gaya hidup'. Pengembangan aplikasi mobile native, listing/transaksi properti, pembuatan data primer melalui survei lapangan, dan analisis di luar Jabodetabek berada di luar cakupan (out of scope).
 
@@ -197,7 +198,7 @@ Produk NalarRuang memiliki fungsi utama sebagai berikut:
 | :---: | ----- | ----- | ----- |
 | **FR-01** | Visual Explorer | Sistem harus menampilkan peta dasar (basemap) interaktif dengan navigasi pan dan zoom. | Tinggi |
 | **FR-02** | Visual Explorer | Sistem harus menyorot (highlight) atau meredupkan (dim) area pada peta secara real-time sesuai filter yang aktif. | Tinggi |
-| **FR-03** | Visual Explorer | Sistem harus menampilkan enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, Legalitas Lahan) yang dapat diaktifkan/dinonaktifkan secara independen. | Tinggi |
+| **FR-03** | Visual Explorer | Sistem harus menampilkan enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, Kualitas Udara) yang dapat diaktifkan/dinonaktifkan secara independen. | Tinggi |
 | **FR-04** | Visual Explorer | Sistem harus menyediakan timeline slider pada Layer Mesin Waktu untuk menampilkan proyek infrastruktur berdasarkan tahun terpilih. | Sedang |
 | **FR-05** | Requirement Search | Sistem harus menyediakan search bar Requirement Search yang menerima input berupa deskripsi kebutuhan gaya hidup dalam teks bebas (mis. 'Daerah mudah transum di Bogor Kota') atau nama wilayah/kecamatan target (mis. 'Kecamatan Cibubur'). | Tinggi |
 | **FR-06** | Requirement Search | Sistem harus menghitung dan menampilkan Top 3 rekomendasi lokasi menggunakan algoritma spatial intersection, masing-masing dengan nama kawasan, tipe kawasan, dan persentase kecocokan (match). | Tinggi |
@@ -247,7 +248,7 @@ Tabel berikut merangkum batasan teknis, desain, dan sumber daya yang perlu diper
 | **B04** | Infrastruktur | Sistem berjalan pada lingkungan staging berbasis domain/hosting tingkat gratis pada tahap awal (WBS 1.2.5); kapasitas produksi mengikuti kebutuhan demo akhir. |
 | **B05** | Cakupan Wilayah | Analisis spasial dibatasi pada wilayah Jabodetabek, mengikuti ketersediaan data sekunder. |
 | **B06** | Sumber Daya & Waktu | Proyek dikerjakan oleh tim beranggotakan 5 orang dengan linimasa Sprint 0 hingga Release Sprint, 7 September s.d. 27 November 2026 (12 minggu efektif), mengikuti kalender Praktikum MPTI. |
-| **B07** | Data | Seluruh data spasial yang digunakan merupakan data sekunder yang tersedia publik: InaRISK (BNPB), DEMNAS (BIG), IQAir, BPS, Overpass API (OpenStreetMap), GTFS Transjakarta, Jakarta Satu Data, ATR/BPN, dan JUTPI Phase 3; sistem tidak melakukan survei lapangan/pengumpulan data primer. |
+| **B07** | Data | Seluruh data spasial yang digunakan merupakan data sekunder yang tersedia publik: InaRISK (BNPB), DEMNAS (BIG), IQAir, BPS, Overpass API (OpenStreetMap), GTFS Transjakarta, Jakarta Satu Data, dan JUTPI Phase 3; sistem tidak melakukan survei lapangan/pengumpulan data primer. |
 
 ## **2.7 Dokumentasi Pengguna**
 
@@ -265,7 +266,7 @@ Tabel berikut merangkum asumsi dan ketergantungan utama yang menjadi dasar penyu
 | **A02** | Asumsi | Cakupan data OpenStreetMap dan data terbuka pemerintah masih terbatas pada sejumlah area dan memerlukan verifikasi manual. |
 | **A03** | Asumsi | Bobot skor persona (Commuter, Driver, Social & Vibe, Zen) dapat disesuaikan setelah uji coba terhadap data nyata. |
 | **A04** | Asumsi | Dosen Pengampu tersedia untuk konsultasi, review desain, dan pelaksanaan User Acceptance Testing (UAT). |
-| **D01** | Ketergantungan | Ketersediaan dan keandalan layanan Overpass API serta portal data pemerintah terbuka (InaRISK/DEMNAS, ATR/BPN) di luar kendali tim. |
+| **D01** | Ketergantungan | Ketersediaan dan keandalan layanan Overpass API serta portal data pemerintah terbuka (InaRISK/DEMNAS, Jakarta Satu Data) di luar kendali tim. |
 | **D02** | Ketergantungan | Kualitas rekomendasi Requirement Search dan skor Persona Grading bergantung pada kelengkapan enam layer data spasial hasil WBS 1.3 (Spatial Data Pipeline). |
 | **D03** | Ketergantungan | Ketersediaan lingkungan staging/hosting (WBS 1.2.5) untuk demonstrasi dan pengujian pada setiap Sprint Review. |
 
@@ -650,7 +651,7 @@ Berbeda dari Use Case Diagram (4.7.1) yang menampilkan hubungan statis antara ak
 
 ## **4.8 Desain Antarmuka**
 
-Desain UI final tersedia di Figma `ui-nalar-ruang`, section "putih kayak bhumi yang udah di revisi", mencakup dialog persona, Visual Explorer dengan semua layer, Top 3 Rekomendasi, Simulasi Rute, satu layer per layar (Historis & Risiko, Ekosistem Mikro, Inklusivitas, Transum, Mesin Waktu, Legalitas Lahan), drawer Persona/Legenda/Tentang, dan landing page (WBS 1.2.1.2, 1.2.1.3). Nilai visual, komponen, dan layar yang belum digambar diuraikan di `design-system.md`; perilaku tiap layar diuraikan di `prd.md`. Isi peta pada desain berfungsi sebagai ilustrasi; bentuk area, lokasi contoh, dan rute pada aplikasi mengikuti data sebenarnya (Business Rule 13).
+Desain UI final tersedia di Figma `ui-nalar-ruang`, section "putih kayak bhumi yang udah di revisi", mencakup dialog persona, Visual Explorer dengan semua layer, Top 3 Rekomendasi, Simulasi Rute, satu layer per layar (Historis & Risiko, Ekosistem Mikro, Inklusivitas, Transum, Mesin Waktu, Legalitas Lahan; layar Legalitas Lahan tidak dipakai lagi sejak v1.7), drawer Persona/Legenda/Tentang, dan landing page (WBS 1.2.1.2, 1.2.1.3). Nilai visual, komponen, dan layar yang belum digambar diuraikan di `design-system.md`; perilaku tiap layar diuraikan di `prd.md`. Isi peta pada desain berfungsi sebagai ilustrasi; bentuk area, lokasi contoh, dan rute pada aplikasi mengikuti data sebenarnya (Business Rule 13).
 
 # **5\. Kebutuhan Non-Fungsional**
 
@@ -660,7 +661,7 @@ NalarRuang harus mampu merender peta multi-layer dan memperbarui highlight/dim f
 
 ## **5.2 Keamanan**
 
-Karena NalarRuang tidak menerapkan mekanisme akun/login, kebutuhan keamanan berfokus pada perlindungan data yang diproses: sistem tidak menyimpan data pribadi pengguna, dan seluruh data spasial yang diolah bersumber dari data sekunder yang tersedia publik (lihat B07: InaRISK, DEMNAS, IQAir, BPS, Overpass API, GTFS Transjakarta, Jakarta Satu Data, ATR/BPN, JUTPI Phase 3). Preferensi persona yang dipilih pengguna pada awal sesi (FR-13, FR-14) juga hanya disimpan sementara (session-only) di sisi klien dan tidak dipersist ke basis data, sejalan dengan prinsip minimalisasi data pribadi tersebut. Komunikasi antara klien dan server disarankan melalui protokol HTTPS (COM01) untuk melindungi integritas data yang dipertukarkan.
+Karena NalarRuang tidak menerapkan mekanisme akun/login, kebutuhan keamanan berfokus pada perlindungan data yang diproses: sistem tidak menyimpan data pribadi pengguna, dan seluruh data spasial yang diolah bersumber dari data sekunder yang tersedia publik (lihat B07: InaRISK, DEMNAS, IQAir, BPS, Overpass API, GTFS Transjakarta, Jakarta Satu Data, JUTPI Phase 3). Preferensi persona yang dipilih pengguna pada awal sesi (FR-13, FR-14) juga hanya disimpan sementara (session-only) di sisi klien dan tidak dipersist ke basis data, sejalan dengan prinsip minimalisasi data pribadi tersebut. Komunikasi antara klien dan server disarankan melalui protokol HTTPS (COM01) untuk melindungi integritas data yang dipertukarkan.
 
 ## **5.3 Keandalan dan Ketersediaan**
 
@@ -710,7 +711,7 @@ Bagian ini memuat kebutuhan yang tidak tercakup pada bagian sebelumnya, namun te
 
 ## **6.1 Kebutuhan Basis Data**
 
-Sistem menggunakan basis data spasial PostgreSQL dengan ekstensi PostGIS untuk menampung enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, dan Legalitas Lahan) beserta relasi terhadap perhitungan skor persona. Skema tabel harus mendukung tipe geometri dan indeks spasial yang efisien untuk query Requirement Search. Rincian Entity-Relationship Diagram (ERD) dan Data Definition Language (DDL) skema tabel belum tersedia pada saat penyusunan SKPL ini.
+Sistem menggunakan basis data spasial PostgreSQL dengan ekstensi PostGIS untuk menampung enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, dan Kualitas Udara) beserta relasi terhadap perhitungan skor persona. Skema tabel harus mendukung tipe geometri dan indeks spasial yang efisien untuk query Requirement Search. Rincian Entity-Relationship Diagram (ERD) dan Data Definition Language (DDL) skema tabel belum tersedia pada saat penyusunan SKPL ini.
 
 *\[BELUM TERSEDIA — ERD dan skema tabel PostGIS NalarRuang — lihat Lampiran B, TBD-04\]*
 
@@ -743,7 +744,7 @@ Lampiran ini memuat daftar kebutuhan atau keputusan yang belum ditentukan secara
 | **TBD-05** | Bobot final formula skor Persona (Commuter/Driver/Social & Vibe/Zen) | Bobot akan disesuaikan setelah uji coba terhadap data nyata (WBS 1.1.2). | Menunggu hasil uji coba |
 | **TBD-06** | Target performa kuantitatif (waktu render peta, waktu respons API — NFR-01, NFR-02) | Angka target belum disepakati tim secara formal. | Menunggu kesepakatan tim |
 | **TBD-07** | Kebutuhan regulasi/legal formal terkait data pribadi (6.3 Kebutuhan Legal) | MVP saat ini tidak menyimpan data pribadi pengguna sehingga belum menjadi prioritas. | Dipantau untuk pengembangan lanjutan |
-| **TBD-08** | Nama alias/nickname untuk enam layer Visual Explorer (nama penuh dinilai terlalu panjang untuk UI) | Desain final memakai nama: Historis & Risiko, Ekosistem Mikro, Inklusivitas, Mobilitas & Transit, Mesin Waktu, Legalitas Lahan. | Selesai (29 Sep 2026) |
+| **TBD-08** | Nama alias/nickname untuk enam layer Visual Explorer (nama penuh dinilai terlalu panjang untuk UI) | Desain final memakai nama: Historis & Risiko, Ekosistem Mikro, Inklusivitas, Mobilitas & Transit, Mesin Waktu, Legalitas Lahan. Legalitas Lahan dihapus dan diganti Kualitas Udara (v1.7, 29 Nov 2026). | Selesai (29 Sep 2026) |
 | **TBD-09** | Ambang batas kuantitatif skor Persona Grading berbasis poligon/wilayah (mis. jumlah stasiun/halte per kecamatan untuk tiap tingkat bintang) | Ditetapkan PM: wilayah tidak diberi bintang karena kuantitas fasilitas tidak bisa dipukul rata; diganti centang cocok/belum cocok berdasarkan keberadaan fasilitas utama persona (lihat Fitur Persona Grading). Diperbarui keputusan tim 23 Okt 2026: fasilitas di dalam wilayah atau paling jauh 2,5 km dari batasnya. | Selesai (23 Okt 2026) |
 | **TBD-10** | Ambang batas radius untuk tingkat bintang pada penilaian berbasis titik | Ditetapkan PM: 3 bintang ≤ 1,2 km (15-minute city), 2 bintang ≤ 2,5 km, 1 bintang ≤ 5 km, 0 bintang > 5 km, diukur ke fasilitas utama tiap persona (lihat Fitur Persona Grading). | Selesai (29 Sep 2026) |
 | **TBD-11** | Mekanisme/algoritma parsing untuk query teks bebas pada Requirement Search (mis. 'Daerah mudah transum di Bogor Kota') | WBS saat ini tidak mencakup pipeline NLP; perlu didiskusikan pendekatan teknis (keyword matching sederhana vs. NLP). | Perlu didiskusikan tim |

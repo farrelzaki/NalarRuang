@@ -41,11 +41,10 @@ class DataNyataSeeder extends Seeder
 
         $this->udaraDanPenduduk();
         $this->zonasi();
-        // Poligon RDTR ada yang bersilangan sendiri; perbaiki sebelum dipotong dengan poligon Legalitas.
+        // Poligon RDTR ada yang bersilangan sendiri; perbaiki agar ST_Intersects andal.
         DB::statement("UPDATE fitur_peta SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3) WHERE layer_id = 'zonasi' AND NOT ST_IsValid(geom)");
         DB::statement("DELETE FROM fitur_peta WHERE layer_id = 'zonasi' AND ST_IsEmpty(geom)");
         DB::statement('ANALYZE fitur_peta');
-        $this->legalitas();
         $this->mesinWaktu();
         $this->genangan();
         $this->banjirTampil();
@@ -55,7 +54,7 @@ class DataNyataSeeder extends Seeder
         $this->ruteBodetabek();
         $this->gazetteer();
 
-        DB::statement("UPDATE fitur_peta SET geom = ST_CollectionExtract(ST_MakeValid(geom), ST_Dimension(geom) + 1) WHERE layer_id <> 'persil' AND NOT ST_IsValid(geom)");
+        DB::statement("UPDATE fitur_peta SET geom = ST_CollectionExtract(ST_MakeValid(geom), ST_Dimension(geom) + 1) WHERE NOT ST_IsValid(geom)");
         // Luas RTH untuk syarat Zen (taman >= 1.000 m²); dihitung sekali di sini.
         DB::statement("UPDATE fitur_peta SET atribut = atribut || jsonb_build_object('luas_m2', round(ST_Area(geom::geography))) WHERE jenis = 'rth'");
         DB::statement('ANALYZE fitur_peta');
@@ -141,7 +140,7 @@ class DataNyataSeeder extends Seeder
 
     /**
      * Zonasi RDTR DKI 2022 (Pergub 31/2022): disimpan di layer tersendiri "zonasi" yang tidak disajikan utuh
-     * (67 ribu poligon); dipakai Detail Lokasi dan untuk mengisi peruntukan poligon Legalitas.
+     * (67 ribu poligon); dipakai Detail Lokasi dan Uji Lahan.
      */
     private function zonasi(): void
     {
@@ -175,29 +174,6 @@ class DataNyataSeeder extends Seeder
         }
     }
 
-    /**
-     * Status kepemilikan di poligon Legalitas adalah nilai contoh (BHUMI tidak bisa ditarik tanpa melewati captcha).
-     * Status dihapus; peruntukan diisi dari zona RDTR yang paling luas menutupi poligon itu (hanya DKI).
-     */
-    private function legalitas(): void
-    {
-        DB::statement(<<<'SQL'
-            UPDATE fitur_peta l SET
-                atribut = coalesce(jsonb_strip_nulls(jsonb_build_object(
-                    'peruntukan', z.zona, 'kode_subzona', z.kode_subzona, 'kdb', z.kdb, 'klb', z.klb)), '{}'::jsonb),
-                sumber = CASE WHEN z.zona IS NULL THEN 'OSM (batas permukiman)' ELSE 'OSM (batas permukiman); RDTR DKI 2022 (zona)' END
-            FROM fitur_peta l2
-            LEFT JOIN LATERAL (
-                SELECT f.atribut->>'zona' AS zona, f.atribut->>'kode_subzona' AS kode_subzona,
-                       (f.atribut->>'kdb')::float AS kdb, (f.atribut->>'klb')::float AS klb
-                FROM fitur_peta f
-                WHERE f.layer_id = 'zonasi' AND f.atribut->>'zona' IS NOT NULL AND ST_Intersects(f.geom, l2.geom)
-                ORDER BY ST_Area(ST_Intersection(f.geom, l2.geom)) DESC
-                LIMIT 1
-            ) z ON true
-            WHERE l.id = l2.id AND l.jenis = 'legal'
-        SQL);
-    }
 
     /**
      * Proyek Mesin Waktu. proyek.geojson: kurasi tim, tahun dari berita resmi, garis OSM.

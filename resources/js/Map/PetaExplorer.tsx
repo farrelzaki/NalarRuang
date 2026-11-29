@@ -9,7 +9,7 @@ import type { AksesLahanMasuk, AksesLahanProps, HasilSearch, JenisAkses, JenisZo
 import type { Bahasa } from '@/lib/bahasa';
 import * as gaya from './gaya';
 import { simpanTampilan, tampilanTerakhir } from './tampilan';
-import { ATRIBUSI_DATA, isiPopupLegal, isiPopupRdtr, isiPopupUmum, popupHtml, ponsel, tr, warnaEkosistem, type IsiPopup } from './isiPeta';
+import { ATRIBUSI_DATA, isiPopupRdtr, isiPopupUmum, popupHtml, ponsel, tr, warnaEkosistem, type IsiPopup } from './isiPeta';
 import { AlatLahan, LapisanKapasitas, type ModeLahan } from './GambarLahan';
 import { AlatZona, type TeksZona } from './ZonaLahan';
 import { AlatAkses, type TeksAkses } from './AksesLahan';
@@ -48,7 +48,6 @@ export type PropsPeta = {
     onLihatDetail: (t: TitikPeta) => void;
     onPilihTop3: (i: number) => void;
     onBatasPeta?: () => void;
-    onBboxChange?: (layerKey: LayerKey, bbox: string) => void;
     /** Uji Lahan (FR-23): mode alat gambar; kunci baru = mulai ulang gambar. null = alat mati. */
     alatLahan?: { mode: ModeLahan; kunci: number } | null;
     /** Ubah angka ini untuk menutup poligon yang sedang digambar (tombol Selesai). */
@@ -258,24 +257,6 @@ export default function PetaExplorer(props: Props) {
         grupRute.current = L.layerGroup().addTo(m);
         grupKapasitas.current = L.layerGroup().addTo(m);
 
-        const muatBboxFitur = () => {
-            const m = peta.current;
-            if (!m) return;
-            const z = m.getZoom();
-
-            const legalitasAktif = panggil.current.aktif?.legalitas ?? true;
-
-            if (z >= 14 && legalitasAktif && !m.hasLayer(L.Popup.prototype)) {
-                const b = m.getBounds();
-                const bboxStr = `${b.getWest().toFixed(6)},${b.getSouth().toFixed(6)},${b.getEast().toFixed(6)},${b.getNorth().toFixed(6)}`;
-                if (panggil.current.onBboxChange) {
-                    panggil.current.onBboxChange('legalitas', bboxStr);
-                    panggil.current.onBboxChange('persil', bboxStr);
-                }
-            }
-        };
-
-        m.on('moveend zoomend', muatBboxFitur);
         m.on('click', (e: L.LeafletMouseEvent) => panggil.current.onKlikPeta({ lat: e.latlng.lat, lng: e.latlng.lng }));
         m.on('popupopen', (e: L.PopupEvent) => {
             const el = e.popup.getElement()?.querySelector('[data-detail]');
@@ -896,13 +877,6 @@ function gambarLayer(k: LayerKey, fc: FeatureCollection, tahun: number): L.Layer
             ...diKanvas,
             style: (f) => gaya.gayaRdtr(f?.properties?.NAMOBJ ?? f?.properties?.NAMZON_1 ?? f?.properties?.ZONA ?? f?.properties?.peruntukan),
             onEachFeature: (f, l) => pasangPopup(l, isiPopupRdtr((f.properties ?? {}) as Record<string, any>), 300),
-        }).addTo(g);
-    } else if (k === 'legalitas' || k === 'persil') {
-        L.geoJSON(fc, {
-            pane: 'nrPoligon',
-            ...diKanvas,
-            style: gaya.gayaPersil ?? gaya.legal,
-            onEachFeature: (f, l) => pasangPopup(l, isiPopupLegal((f.properties ?? {}) as Record<string, any>, f.id), 320),
         }).addTo(g);
     }
     return g;

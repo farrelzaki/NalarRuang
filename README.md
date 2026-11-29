@@ -17,7 +17,8 @@ Tanpa akun dan tanpa login. Preferensi persona hanya hidup selama sesi.
 
 - **Visual Explorer** — peta interaktif dengan enam layer yang bisa dinyalakan
   sendiri-sendiri: Historis & Risiko, Ekosistem Mikro & Gaya Hidup,
-  Inklusivitas, Mobilitas & Transit, Mesin Waktu, Legalitas Lahan.
+  Kualitas Udara, Inklusivitas, Mobilitas & Transit, Mesin Waktu. (Legalitas
+  Lahan dihapus atas keputusan PM, 29 Nov 2026.)
 - **Requirement Search** — cari dengan teks bebas, nama wilayah, atau pilihan
   kota + persona; hasilnya tepat Top 3 rekomendasi.
 - **Smart Point Inspector + Persona Grading** — klik titik atau wilayah, lihat

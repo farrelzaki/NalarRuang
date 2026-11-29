@@ -128,8 +128,8 @@ Membuat database lokal (sekali): `createdb nalarruang` dan
 **Data demo (sementara).** `data/geojson/demo/` berisi data nyata seluruh
 Jabodetabek (batas desa BIG, OSM, InaRISK, Commute Data API, GTFS TransJakarta), ditarik ulang dengan
 `python data/scripts/tarik_data.py` dan `python data/scripts/banjir_inarisk.py`
-(sumber per layer: `docs/RENCANA.md` bagian 2a). Nilai contoh di sana (kualitas udara, status
-legalitas, tahun Mesin Waktu) ditimpa data nyata oleh `DataNyataSeeder` (dipanggil otomatis):
+(sumber per layer: `docs/RENCANA.md` bagian 2a). Nilai contoh di sana (kualitas udara,
+tahun Mesin Waktu) ditimpa data nyata oleh `DataNyataSeeder` (dipanggil otomatis):
 PM2.5 satelit, zona RDTR DKI 2022, genangan BNPB 2020, proyek dari berita resmi. Sumber di README
 tiap folder `data/`.
 **Peta MapLibre + OpenFreeMap (sejak 13 Nov 2026).** Gratis, tanpa token. MapLibre GL JS dimuat dari CDN jsDelivr,

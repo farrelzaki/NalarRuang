@@ -59,8 +59,6 @@ export const LAYERS: { key: LayerKey; title: Dwi; desc: Dwi; grid?: boolean; leg
       legend: [['mrt', ['MRT Lin Utara-Selatan (merah).', 'MRT North-South Line (red).']], ['krl-bogor', ['KRL Lin Bogor (merah).', 'KRL Bogor Line (red).']], ['krl-rangkas', ['KRL Lin Rangkasbitung (hijau).', 'KRL Rangkasbitung Line (green).']], ['krl-cikarang', ['KRL Lin Cikarang (biru muda).', 'KRL Cikarang Line (light blue).']], ['krl-tangerang', ['KRL Lin Tangerang (cokelat).', 'KRL Tangerang Line (brown).']], ['krl-priok', ['KRL Lin Tanjung Priok (merah muda).', 'KRL Tanjung Priok Line (pink).']], ['krl-bandara', ['KA Bandara Soekarno-Hatta (biru tua).', 'Soekarno-Hatta Airport Rail (navy).']], ['lrt', ['LRT Jakarta (oranye).', 'LRT Jakarta (orange).']], ['lrt-jabodebek', ['LRT Jabodebek Bekasi (hijau tua) & Cibubur (biru tua).', 'LRT Jabodebek Bekasi (dark green) & Cibubur (dark blue).']], ['brt', ['Rute BRT TransJakarta (warna koridor).', 'TransJakarta BRT routes (corridor colours).']], ['bus-kota', ['Bus kota Bodetabek: Biskita Trans Pakuan (hijau tosca), Trans Tangerang Tayo (oranye tua), Bus Bekasi Keren (hijau limau).', 'Bodetabek city buses: Biskita Trans Pakuan (teal), Trans Tangerang Tayo (amber), Bus Bekasi Keren (lime).']], ['stasiun', ['Stasiun transit.', 'Transit station.']], ['halte-brt', ['Halte BRT TransJakarta (perbesar peta).', 'TransJakarta BRT stop (zoom in).']], ['halte', ['Halte bus lain, termasuk Biskita (perbesar peta).', 'Other bus stops, incl. Biskita (zoom in).']], ['tol', ['Gerbang tol.', 'Toll gate.']], ['gg', ['Ruas ganjil-genap DKI (perbesar peta).', 'Jakarta odd-even roads (zoom in).']]] },
     { key: 'mesin_waktu', title: ['Mesin Waktu', 'Time Machine'], desc: ['Proyek infrastruktur dan tata ruang masa depan (garis putus-putus).', 'Future infrastructure and spatial planning projects (dashed lines).'],
       legend: [['waktu', ['Proyek MRT, LRT, dan kereta (garis putus-putus sesuai warna lin), tampil mulai tahun targetnya. Rencana JUTPI3 tanpa tahun tampil di 2045.', 'MRT, LRT, and rail projects (dashed in matching line colour), shown from their target year. JUTPI3 plans without a year appear at 2045.']], ['waktu-tol', ['Proyek jalan tol, tampil mulai tahun targetnya.', 'Toll road projects, shown from their target year.']], ['waktu-stasiun', ['Stasiun rencana (perbesar peta).', 'Planned station (zoom in).']]] },
-    { key: 'legalitas', title: ['Legalitas Lahan', 'Land Legality'], desc: ['Hak tanah terdaftar daerah DKI Jakarta.', 'Registered Land Rights in DKI Jakarta.'],
-      legend: [['legal', ['Hak Tanah Terdaftar daerah DKI Jakarta.', 'Registered Land Rights in DKI Jakarta.']]] },
 ];
 
 /** Warna lin untuk langkah rute (sama dengan token peta di tokens.css). */
@@ -119,7 +117,6 @@ export const SUBFITUR: Partial<Record<Simbol, (p: Prop) => boolean>> = {
     waktu: (p) => p.jenis === 'proyek' && p.moda !== 'tol',
     'waktu-tol': (p) => p.jenis === 'proyek' && p.moda === 'tol',
     'waktu-stasiun': (p) => p.jenis === 'stasiun_rencana',
-    legal: (p) => p.jenis === 'legal',
 };
 
 export const SUMBER: { nama: string; logo?: string }[] = [
@@ -131,7 +128,6 @@ export const SUMBER: { nama: string; logo?: string }[] = [
     { nama: 'GTFS TransJakarta', logo: '/images/logo/transjakarta.png' },
     { nama: 'Biskita Trans Pakuan', logo: '/images/logo/trans-pakuan.png' },
     { nama: 'RDTR DKI Jakarta 2022', logo: '/images/logo/jakarta.png' },
-    { nama: 'DKI-Siap ATR/BPN (Hak Tanah)', logo: '/images/logo/atr-bpn.png' },
     { nama: 'BNPB genangan banjir 2020', logo: '/images/logo/bnpb.png' },
     { nama: 'SatPM PM2.5 (ACAG, CC BY 4.0)' },
     { nama: 'Opentransum' },
