@@ -499,7 +499,26 @@ input { font: inherit; }
 .nr-state__text { margin: 0; font: 400 10px/16.25px var(--font-sans); color: var(--ink-60); }
 .nr-state__action { margin-top: 6px; }
 .nr-skeleton { display: block; height: 12px; border-radius: var(--radius-pill); background: var(--ink-05); animation: nr-pulse 1.2s ease-in-out infinite; }
-.nr-state__memuat-teks { margin: 0 0 2px; font: 600 12px/18px var(--font-sans); color: var(--ink-60); }
+/* Pemuat kata (evaluasi 29 Nov 2026): bintang berdenyut + kata kerja bergilir dengan kilau yang menyapu teks. */
+.nr-memuat { display: inline-flex; align-items: center; gap: 8px; min-height: 22px; font: 600 13px/20px var(--font-sans); color: var(--navy-900); }
+.nr-memuat--kecil { gap: 6px; font-size: 12px; }
+.nr-memuat__bintang { flex: none; color: #e2553b; animation: nr-bintang 1.6s cubic-bezier(.45,0,.55,1) infinite; transform-origin: 50% 50%; }
+.nr-memuat__kata {
+  background: linear-gradient(90deg, var(--navy-900) 0%, var(--navy-900) 38%, #e2553b 50%, var(--navy-900) 62%, var(--navy-900) 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: nr-kilau 1.8s linear infinite, nr-kata-masuk 260ms var(--ease-out, ease-out);
+}
+.nr-memuat__titik span { animation: nr-titik 1.2s infinite; -webkit-text-fill-color: #e2553b; }
+.nr-memuat__titik span:nth-child(2) { animation-delay: .2s; }
+.nr-memuat__titik span:nth-child(3) { animation-delay: .4s; }
+@keyframes nr-bintang { 0% { transform: rotate(0) scale(.85); } 50% { transform: rotate(90deg) scale(1.15); } 100% { transform: rotate(180deg) scale(.85); } }
+@keyframes nr-kilau { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes nr-kata-masuk { from { opacity: 0; transform: translateY(4px); } }
+@keyframes nr-titik { 0%, 20% { opacity: .15; } 50% { opacity: 1; } 100% { opacity: .15; } }
+@media (prefers-reduced-motion: reduce) { .nr-memuat__bintang, .nr-memuat__kata, .nr-memuat__titik span { animation: none; } .nr-memuat__kata { color: var(--navy-900); background: none; } }
+/* Pil pemuat mengambang di atas peta untuk proses yang tidak punya panel (layer, jangkauan, area). */
+.nr-memuat-pil { position: absolute; left: 50%; top: 76px; transform: translateX(-50%); z-index: var(--z-controls); padding: 8px 16px; border-radius: var(--radius-pill); background: var(--white); border: 1px solid var(--line); box-shadow: var(--shadow-lg); pointer-events: none; animation: nr-kata-masuk 200ms ease-out; }
+@media (max-width: 767px) { .nr-memuat-pil { top: auto; bottom: 128px; } }
 @keyframes nr-pulse { 50% { opacity: 0.4; } }
 
 /* ---------- Landing (tema editorial, 1440) ---------- */

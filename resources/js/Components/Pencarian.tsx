@@ -107,7 +107,7 @@ export function PanelTop3({ personaLabel, hasil, memuat, pesan, aktif, onPilih }
             </div>
             <div className="nr-top3__list" role={hasil?.length ? 'listbox' : undefined}>
                 {memuat ? (
-                    <Keadaan kind="memuat" title={t('Mencari kawasan', 'Searching areas')} />
+                    <Keadaan kind="memuat" konteks="rekomendasi" />
                 ) : !hasil?.length ? (
                     <Keadaan kind="kosong" title={pesan ? teksServer(pesan) : t('Belum ada kawasan yang cocok', 'No matching area yet')} text={t('Coba longgarkan kata kunci atau pilih kota lain.', 'Try broader keywords or choose another city.')} />
                 ) : (
@@ -157,7 +157,7 @@ export function PanelLokasi({ hasil, memuat, pesan, onPilih }: LokasiProps) {
             </div>
             <div className="nr-top3__list" role={hasil?.length ? 'listbox' : undefined}>
                 {memuat ? (
-                    <Keadaan kind="memuat" title={t('Mencari lokasi', 'Searching locations')} />
+                    <Keadaan kind="memuat" konteks="lokasi" />
                 ) : !hasil?.length ? (
                     <Keadaan kind="kosong" title={pesan ? teksServer(pesan) : t('Lokasi tidak ditemukan', 'No location found')} text={t('Coba nama lain, atau beralih ke mode rekomendasi (ikon bintang).', 'Try another name, or switch to recommendation mode (star icon).')} />
                 ) : (

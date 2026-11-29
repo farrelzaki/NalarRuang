@@ -170,35 +170,72 @@ export function Toast({ tone = 'info', children }: { tone?: NadaToast; children:
     );
 }
 
-const FRASA_MEMUAT_LANJUTAN: [string, string][] = [
-    ['Menyiapkan data', 'Prepping the data'],
-    ['Menyusun hasil', 'Assembling the results'],
-    ['Hampir siap', 'Almost there'],
-    ['Masih bekerja', 'Still working on it'],
-];
+/**
+ * Pemuat bergaya kata (evaluasi tim 29 Nov 2026): kata kerja bergilir sesuai proses, berkilau, dengan bintang
+ * yang berdenyut. Tiap proses punya kosakatanya sendiri agar pengguna tahu apa yang sedang dikerjakan.
+ */
+export type KonteksMemuat = 'umum' | 'rekomendasi' | 'lokasi' | 'detail' | 'area' | 'rute' | 'lahan' | 'layer' | 'listing';
 
-/** Teks "memuat" berganti tiap ~2,2 detik: title spesifik dulu, lalu frasa umum bergilir. Diam bila prefers-reduced-motion. */
-function useFrasaMemuat(aktif: boolean) {
+const KATA_MEMUAT: Record<KonteksMemuat, [string, string][]> = {
+    umum: [['Menyiapkan data', 'Prepping the data'], ['Menyusun hasil', 'Assembling the results'], ['Hampir siap', 'Almost there']],
+    rekomendasi: [['Menimbang persona', 'Weighing your personas'], ['Menyisir kelurahan', 'Combing through villages'], ['Membandingkan skor', 'Comparing scores'], ['Memeringkat Top 3', 'Ranking the Top 3'], ['Menakar kecocokan', 'Gauging the fit']],
+    lokasi: [['Membuka gazetir', 'Opening the gazetteer'], ['Mencocokkan nama', 'Matching names'], ['Menelusuri peta', 'Scanning the map']],
+    detail: [['Menakar risiko banjir', 'Gauging flood risk'], ['Mengukur jarak ke stasiun', 'Measuring the walk to stations'], ['Mengintip ruang hijau', 'Peeking at green space'], ['Menghitung bintang', 'Counting the stars'], ['Membaca zonasi', 'Reading the zoning']],
+    area: [['Menjahit kelurahan', 'Stitching villages together'], ['Merata-ratakan skor', 'Averaging the scores'], ['Menimbang luas', 'Weighing the area']],
+    rute: [['Merangkai rute', 'Stringing the route together'], ['Mencari stasiun terdekat', 'Finding the nearest stations'], ['Menimbang jalan tol', 'Weighing the toll roads'], ['Menghitung ongkos', 'Tallying the fares'], ['Membandingkan moda', 'Comparing modes']],
+    lahan: [['Mengukur kavling', 'Measuring the plots'], ['Menata gedung', 'Arranging the buildings'], ['Menghitung parkir', 'Counting parking slots'], ['Membaca aturan zona', 'Reading the zoning rules'], ['Menumpuk lantai', 'Stacking the floors']],
+    layer: [['Menggambar layer', 'Drawing the layer'], ['Mengambil data peta', 'Fetching map data'], ['Mewarnai peta', 'Colouring the map']],
+    listing: [['Mencari rumah', 'Looking for homes'], ['Membuka etalase', 'Opening the listings'], ['Menyaring harga', 'Filtering by price']],
+};
+
+/** Indeks kata bergilir tiap ~1,8 detik. Diam bila prefers-reduced-motion. */
+function useGilir(aktif: boolean, jeda = 1800) {
     const [i, setI] = useState(0);
     useEffect(() => {
         if (!aktif) return;
         setI(0);
         if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-        const id = window.setInterval(() => setI((n) => n + 1), 2200);
+        const id = window.setInterval(() => setI((n) => n + 1), jeda);
         return () => window.clearInterval(id);
-    }, [aktif]);
+    }, [aktif, jeda]);
     return i;
 }
 
-export function Keadaan({ kind, title, text, action, onAction }: { kind: 'kosong' | 'peringatan' | 'galat' | 'memuat'; title?: string; text?: string; action?: string; onAction?: () => void }) {
+/** Bintang empat sudut yang berputar dan berdenyut; tanda khas pemuat NalarRuang. */
+function BintangMemuat({ size = 16 }: { size?: number }) {
+    return (
+        <svg className="nr-memuat__bintang" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 1.5c.6 5.2 4.3 8.9 9.5 9.5v2c-5.2.6-8.9 4.3-9.5 9.5h-2c-.6-5.2-4.3-8.9-9.5-9.5v-2C5.7 10.4 9.4 6.7 10 1.5z" transform="translate(1 0)" fill="currentColor" />
+        </svg>
+    );
+}
+
+/** Pemuat kata: "✦ Menakar risiko banjir…" dengan kilau bergerak. `judul` (bila ada) tampil lebih dulu. */
+export function Memuat({ konteks = 'umum', judul, kecil, className }: { konteks?: KonteksMemuat; judul?: string; kecil?: boolean; className?: string }) {
     const { t } = useBahasa();
-    const i = useFrasaMemuat(kind === 'memuat');
+    const i = useGilir(true);
+    const kata = [...(judul ? [judul] : []), ...KATA_MEMUAT[konteks].map((k) => t(...k))];
+    const kini = kata[i % kata.length];
+    return (
+        <span className={cx('nr-memuat', kecil && 'nr-memuat--kecil', className)} role="status" aria-live="polite" aria-label={kini}>
+            <BintangMemuat size={kecil ? 13 : 16} />
+            <span key={kini} className="nr-memuat__kata">
+                {kini}
+                <span className="nr-memuat__titik" aria-hidden="true">
+                    <span>.</span>
+                    <span>.</span>
+                    <span>.</span>
+                </span>
+            </span>
+        </span>
+    );
+}
+
+export function Keadaan({ kind, title, text, action, onAction, konteks }: { kind: 'kosong' | 'peringatan' | 'galat' | 'memuat'; title?: string; text?: string; action?: string; onAction?: () => void; konteks?: KonteksMemuat }) {
     if (kind === 'memuat') {
-        const frasa = [title ?? t('Memuat', 'Loading'), ...FRASA_MEMUAT_LANJUTAN.map((f) => t(...f))];
-        const teksKini = frasa[i % frasa.length];
         return (
-            <div className="nr-state" aria-busy="true" aria-label={teksKini} style={{ flexDirection: 'column', gap: 10 }}>
-                <span className="nr-state__memuat-teks">{teksKini}</span>
+            <div className="nr-state" aria-busy="true" style={{ flexDirection: 'column', gap: 10 }}>
+                <Memuat konteks={konteks} judul={title} />
                 <span className="nr-skeleton" style={{ width: '40%' }} />
                 <span className="nr-skeleton" style={{ width: '85%' }} />
                 <span className="nr-skeleton" style={{ width: '70%' }} />

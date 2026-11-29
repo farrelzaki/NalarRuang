@@ -28,7 +28,7 @@ import { geserInti } from '@/lib/intiLahan';
 import { bangunDxf } from '@/lib/dxfLahan';
 import { bangunCsv, bangunHtml, judul as judulLaporan } from '@/lib/laporanLahan';
 import { BilahAlat, type Alat } from '@/Components/BilahAlat';
-import { Ikon, Toast, type NadaToast } from '@/Components/Dasar';
+import { Ikon, Memuat, Toast, type NadaToast } from '@/Components/Dasar';
 import { PanelFilter, PanelLokasi, PanelTop3, SearchBar, type ModeCari } from '@/Components/Pencarian';
 import { DetailLokasi } from '@/Components/DetailLokasi';
 import { SimulatorRute, type Moda, type TitikRute } from '@/Components/SimulatorRute';
@@ -1422,6 +1422,13 @@ export default function Peta() {
                         jangkauan={{ mode: isoMode, menit: isoMinutes, memuat: memuatDetail && detail?.jenis_geometri !== 'area', onMode: ubahIsoMode, onMenit: ubahIsoMinutes }}
                     />
                 </div>
+
+                {/* Proses tanpa panel sendiri (layer, area gambar) tetap terlihat lewat pil pemuat di atas peta. */}
+                {(memuatArea || Object.values(layerStatus).includes('loading')) && (
+                    <div className="nr-memuat-pil">
+                        <Memuat konteks={memuatArea ? 'area' : 'layer'} kecil />
+                    </div>
+                )}
 
                 {toast && (
                     <div className="nr-app__toast" key={toast.kunci}>

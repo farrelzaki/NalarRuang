@@ -176,7 +176,7 @@ export function SimulatorRute({
             {lengkap && (moda === 'mobil' || moda === 'motor') && <IsianKonsumsiBbm nilai={konsumsiBbm} onSimpan={(val) => onUbahKonsumsiBbm?.(val)} />}
 
             {langkah && <DaftarLangkah langkah={langkah} biayaOjol={aktifPublik?.biaya_ojol ?? 0} biayaTransum={aktifPublik?.biaya_transum} />}
-            {memuat && <Keadaan kind="memuat" title={t('Menghitung rute', 'Calculating route')} />}
+            {memuat && <Keadaan kind="memuat" konteks="rute" />}
 
             {lengkap && (
                 <p className="nr-route__foot">

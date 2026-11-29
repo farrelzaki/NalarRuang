@@ -76,7 +76,7 @@ export function DetailLokasi({ data, memuat, galat, sesi, onTutup }: Props) {
                 </button>
             </div>
             {memuat || !data ? (
-                galat ? <Keadaan kind="galat" title={t('Data belum tersedia di sini', 'No data available here yet')} text={galat} /> : <Keadaan kind="memuat" title={t('Memuat detail lokasi', 'Loading location details')} />
+                galat ? <Keadaan kind="galat" title={t('Data belum tersedia di sini', 'No data available here yet')} text={galat} /> : <Keadaan kind="memuat" konteks="detail" />
             ) : (
                 <IsiDetail data={data} sesi={sesi} />
             )}

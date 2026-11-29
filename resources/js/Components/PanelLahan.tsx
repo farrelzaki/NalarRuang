@@ -442,7 +442,7 @@ export function PanelLahan(props: Props) {
             )}
 
             {props.adaLahan && props.galat && <Keadaan kind="galat" title={t('Lahan belum bisa diuji', 'This site cannot be tested yet')} text={teksServer(props.galat)} />}
-            {props.adaLahan && !props.galat && !data && <Keadaan kind="memuat" title={t('Menghitung lahan', 'Calculating the site')} />}
+            {props.adaLahan && !props.galat && !data && <Keadaan kind="memuat" konteks="lahan" />}
             {props.adaLahan && !props.galat && data && <IsiLahan {...props} data={data} />}
         </aside>
     );
