@@ -37,6 +37,8 @@ type Props = {
     onIsiTitik: (kunci: 'a' | 'b', titik: NonNullable<TitikRute>) => void;
     onReset: () => void;
     onTutup: () => void;
+    /** Mode Newbie: opsi tol, ganjil-genap, dan BBM dilipat di balik "Opsi lanjutan". */
+    sederhana?: boolean;
 };
 
 export function SimulatorRute({
@@ -62,7 +64,10 @@ export function SimulatorRute({
     onIsiTitik,
     onReset,
     onTutup,
+    sederhana = false,
 }: Props) {
+    const [opsiLanjutan, setOpsiLanjutan] = useState(false);
+    const tampilLanjutan = !sederhana || opsiLanjutan;
     const { t, bahasa } = useBahasa();
     const kedua = !!(a && b);
     const isMotor = moda === 'motor';
@@ -154,8 +159,15 @@ export function SimulatorRute({
                 <DaftarAlternatif daftar={daftarAktif} terpilih={altIndex[moda] ?? 0} onPilih={(i) => onAltIndex(moda, i)} />
             )}
 
+            {lengkap && sederhana && (moda === 'mobil' || moda === 'motor') && (
+                <button type="button" className="nr-route__lanjutan" aria-expanded={opsiLanjutan} onClick={() => setOpsiLanjutan((o) => !o)}>
+                    <Ikon name="sliders-horizontal" size={13} />
+                    {opsiLanjutan ? t('Sembunyikan opsi lanjutan', 'Hide advanced options') : t('Opsi lanjutan: tol, ganjil-genap, BBM', 'Advanced options: tolls, odd-even, fuel')}
+                </button>
+            )}
+
             {/* OPSI JALAN TOL (HANYA MUNCUL PADA MOBIL; MOTOR DILARANG LEWAT TOL DI INDONESIA) */}
-            {lengkap && moda === 'mobil' && (
+            {lengkap && tampilLanjutan && moda === 'mobil' && (
                 <div className="nr-route__opsi">
                     <span>{t('Lewat jalan tol', 'Use toll roads')}</span>
                     <Toggle checked={lewatTol} label={t('Lewat jalan tol', 'Use toll roads')} onChange={onLewatTol} />
@@ -163,7 +175,7 @@ export function SimulatorRute({
             )}
 
             {/* OPSI GANJIL-GENAP (HANYA MOBIL) */}
-            {lengkap && moda === 'mobil' && (
+            {lengkap && tampilLanjutan && moda === 'mobil' && (
                 <div className="nr-route__opsi">
                     <span>{t('Hindari ruas ganjil-genap', 'Avoid odd-even roads')}</span>
                     <Toggle checked={hindariGg} label={t('Hindari ruas ganjil-genap', 'Avoid odd-even roads')} onChange={onHindariGg} />
@@ -172,8 +184,8 @@ export function SimulatorRute({
 
             {lengkap && moda === 'mobil' && <InfoGanjilGenap gg={aktifPribadi?.ganjil_genap} />}
             {lengkap && moda === 'mobil' && <SaranJalanKaki alternatif={aktifPribadi?.jalan_kaki_alternatif} />}
-            {lengkap && (moda === 'mobil' || moda === 'motor') && <IsianBbm nilai={hargaBbm} onSimpan={onHargaBbm} />}
-            {lengkap && (moda === 'mobil' || moda === 'motor') && <IsianKonsumsiBbm nilai={konsumsiBbm} onSimpan={(val) => onUbahKonsumsiBbm?.(val)} />}
+            {lengkap && tampilLanjutan && (moda === 'mobil' || moda === 'motor') && <IsianBbm nilai={hargaBbm} onSimpan={onHargaBbm} />}
+            {lengkap && tampilLanjutan && (moda === 'mobil' || moda === 'motor') && <IsianKonsumsiBbm nilai={konsumsiBbm} onSimpan={(val) => onUbahKonsumsiBbm?.(val)} />}
 
             {langkah && <DaftarLangkah langkah={langkah} biayaOjol={aktifPublik?.biaya_ojol ?? 0} biayaTransum={aktifPublik?.biaya_transum} />}
             {memuat && <Keadaan kind="memuat" konteks="rute" />}

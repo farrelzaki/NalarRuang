@@ -4,6 +4,7 @@ import type { Persona } from '@/types';
 import { PilihBahasa, useBahasa, type Dwi } from '@/lib/bahasa';
 import { PERSONA, PERSONA_IDS, SUMBER, type Simbol, type SubPilihan } from '@/lib/nalar';
 import { PilihSub } from './PilihSub';
+import type { ModePengguna } from './TipsPemula';
 import { Ikon, SimbolPeta, Wordmark } from './Dasar';
 import { DAFTAR_PAKET, type PaketPanduan } from './Panduan';
 
@@ -11,13 +12,15 @@ import { DAFTAR_PAKET, type PaketPanduan } from './Panduan';
 export type TabMenu = 'panduan' | 'legenda' | 'tentang';
 
 type DrawerProps = {
+    mode: ModePengguna | null;
+    onMode: (m: ModePengguna) => void;
     tab: TabMenu;
     onTab: (t: TabMenu) => void;
     onTutup: () => void;
     onPanduan: (paket: PaketPanduan) => void;
 };
 
-export function DrawerMenu({ tab, onTab, onTutup, onPanduan }: DrawerProps) {
+export function DrawerMenu({ tab, onTab, onTutup, onPanduan, mode, onMode }: DrawerProps) {
     const { t } = useBahasa();
     const tutupRef = useRef<HTMLButtonElement>(null);
     useEffect(() => {
@@ -56,6 +59,13 @@ export function DrawerMenu({ tab, onTab, onTutup, onPanduan }: DrawerProps) {
                     <>
                         <h3 className="nr-drawer__heading">{t('Pilih Panduan', 'Choose a Guide')}</h3>
                         <p className="nr-drawer__text">{t('Ikuti tur lengkap atau pelajari satu fitur saja. Tiap panduan memintamu mencoba fiturnya langsung.', 'Take the full tour or learn a single feature. Each guide has you try the feature yourself.')}</p>
+                        <div className="nr-drawer__mode" role="radiogroup" aria-label={t('Mode tampilan', 'Display mode')}>
+                            {(['newbie', 'pro'] as ModePengguna[]).map((m) => (
+                                <button key={m} type="button" className="nr-chip" role="radio" aria-checked={(mode ?? 'pro') === m} aria-pressed={(mode ?? 'pro') === m} onClick={() => onMode(m)}>
+                                    {m === 'newbie' ? t('Newbie: tur & tips', 'Newbie: tour & tips') : t('Pro: tanpa bantuan', 'Pro: no hints')}
+                                </button>
+                            ))}
+                        </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                             {DAFTAR_PAKET.map((p) => (
                                 <button key={p.kunci} type="button" className="nr-pcard" onClick={() => onPanduan(p.kunci)}>
@@ -175,11 +185,12 @@ function AtribusiPeta() {
     );
 }
 
-export function DialogPersona({ awal, subAwal, onMulai }: { awal: Persona[]; subAwal: SubPilihan; onMulai: (p: Persona[], sub: SubPilihan) => void }) {
+export function DialogPersona({ awal, subAwal, modeAwal, onMulai }: { awal: Persona[]; subAwal: SubPilihan; modeAwal: ModePengguna | null; onMulai: (p: Persona[], sub: SubPilihan, mode: ModePengguna) => void }) {
     const { t } = useBahasa();
     const [terpilih, setTerpilih] = useState<Persona[]>(awal);
     const [peringatan, setPeringatan] = useState(false);
     const [sub, setSub] = useState<SubPilihan>(subAwal);
+    const [mode, setMode] = useState<ModePengguna>(modeAwal ?? 'newbie');
     const kartuPertama = useRef<HTMLButtonElement>(null);
     useEffect(() => kartuPertama.current?.focus(), []);
 
@@ -196,6 +207,21 @@ export function DialogPersona({ awal, subAwal, onMulai }: { awal: Persona[]; sub
                     {t('Pilih Persona mu!', 'Choose your Persona!')}
                 </h2>
                 <p className="nr-dialog__lead">{t('Pilih minimal satu persona yang menggambarkan keseharianmu untuk mendapatkan rekomendasi dan kurasi hunian yang tepat sasaran.', 'Choose at least one persona that describes your daily life to get well-targeted housing recommendations.')}</p>
+                <div className="nr-dialog__mode" role="radiogroup" aria-label={t('Seberapa terbiasa kamu dengan NalarRuang?', 'How familiar are you with NalarRuang?')}>
+                    <span className="nr-dialog__subjudul">{t('Seberapa terbiasa kamu?', 'How familiar are you?')}</span>
+                    {([
+                        ['newbie', 'book-open', ['Saya baru di sini', "I'm new here"], ['Ada tur yang dipandu dan tips di tiap fitur.', 'A guided tour and tips for each feature.']],
+                        ['pro', 'arrow-right', ['Sudah terbiasa', 'I know my way around'], ['Langsung ke peta, semua opsi terbuka.', 'Straight to the map, all options open.']],
+                    ] as [ModePengguna, string, [string, string], [string, string]][]).map(([k, ikon, judul, isi]) => (
+                        <button key={k} type="button" className="nr-dialog__modeopsi" role="radio" aria-checked={mode === k} onClick={() => setMode(k)}>
+                            <Ikon name={ikon} size={16} />
+                            <span>
+                                <strong>{t(judul)}</strong>
+                                <span>{t(isi)}</span>
+                            </span>
+                        </button>
+                    ))}
+                </div>
             </div>
             <div>
                 <div className="nr-dialog__cards">
@@ -236,7 +262,7 @@ export function DialogPersona({ awal, subAwal, onMulai }: { awal: Persona[]; sub
                         type="button"
                         className="nr-dialog__go"
                         aria-disabled={terpilih.length === 0}
-                        onClick={() => (terpilih.length ? onMulai(terpilih, sub) : setPeringatan(true))}
+                        onClick={() => (terpilih.length ? onMulai(terpilih, sub, mode) : setPeringatan(true))}
                     >
                         {t('Mulai Jelajah', 'Start Exploring')}
                         <Ikon name="arrow-right" size={40} strokeWidth={1.75} />

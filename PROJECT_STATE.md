@@ -308,5 +308,12 @@ Subpreferensi = dropdown berisi centang di dialog awal dan panel Persona, hanya 
 baru ditarik dari OSM (`data/scripts/tarik_fasilitas.py`, rencana B; boleh menurut Farrel asal rencananya jelas).
 Mengubah parameter `/api/inspect` dan `/api/search`: perlu dicatat di SISTEM.md bagian 2 dan SRS.
 
-**Fase 7:** Mode Newbie/Pro (spesifikasi di atas) memakai menu Panduan per fitur yang sudah ada.
+**Fase 6 dikerjakan 29 Nov 2026** (branch `fitur/persona-baru`): skor, subpreferensi `sub[]`, UI dropdown, kata kunci
+pencarian, Uji Lahan. Kontrak tambahan dicatat di SISTEM.md bagian 2 dan **masih perlu persetujuan Adzkia dan Nur'Afia**.
+
+**Fase 7 dikerjakan 29 Nov 2026.** Keputusan yang diambil agen untuk dua hal yang belum didesain (bisa diubah):
+pertanyaan "Saya baru / Sudah terbiasa" ada di bagian atas dialog persona (bukan layar terpisah). Newbie = tur lengkap
+sekali per sesi dengan kotak "Artinya untukmu" di tiap langkah, tips sekali per fitur (`Components/TipsPemula.tsx`),
+dan opsi tol/ganjil-genap/BBM di Simulator Rute dilipat. Pro = tanpa tur dan tips, semua opsi terbuka. Mode di
+sessionStorage dan bisa diganti di Menu > Panduan.
 

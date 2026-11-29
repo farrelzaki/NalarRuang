@@ -28,7 +28,8 @@ function tandaiSelesai() {
 
 /** klik: pengguna harus mengklik target; kirim: harus mengisi kolom lalu menekan Enter. */
 type Syarat = 'klik' | 'kirim';
-type Langkah = { target?: string; ikon: string; judul: Dwi; isi: Dwi; syarat?: Syarat; tugas?: Dwi; berhasil?: Dwi };
+/** `pemula` = penjelasan tambahan berbahasa sehari-hari yang hanya tampil di mode Newbie. */
+type Langkah = { target?: string; ikon: string; judul: Dwi; isi: Dwi; pemula?: Dwi; syarat?: Syarat; tugas?: Dwi; berhasil?: Dwi };
 
 const LANGKAH: Langkah[] = [
     {
@@ -44,8 +45,12 @@ const LANGKAH: Langkah[] = [
         ikon: 'users',
         judul: ['Persona gaya hidup', 'Lifestyle personas'],
         isi: [
-            'Persona (Commuter, Driver, Social & Vibe, Zen) menentukan rekomendasi dan skor bintang di peta. Kamu bisa menggantinya kapan saja.',
-            'Personas (Commuter, Driver, Social & Vibe, Zen) shape the recommendations and star scores on the map. You can change them anytime.',
+            'Persona (Commuter, Driver, Social & Vibe, Zen, Family, Wellness, Investor) menentukan rekomendasi dan skor bintang di peta. Rinciannya bisa diatur, dan semuanya bisa diganti kapan saja.',
+            'Personas (Commuter, Driver, Social & Vibe, Zen, Family, Wellness, Investor) shape the recommendations and star scores on the map. Their details can be fine-tuned, and you can change them anytime.',
+        ],
+        pemula: [
+            'Persona itu seperti daftar prioritasmu. Misalnya pilih Family bila sekolah dan masjid paling penting, atau Commuter bila tiap hari naik KRL.',
+            'A persona is like your list of priorities. For example, pick Family if schools and places of worship matter most, or Commuter if you ride the KRL every day.',
         ],
         syarat: 'klik',
         tugas: ['Klik tombol Persona yang menyala untuk membuka profil persona.', 'Click the highlighted Persona button to open the persona profile.'],
@@ -59,6 +64,10 @@ const LANGKAH: Langkah[] = [
             'Ikon lokasi mencari tempat atau daerah yang kamu ketik. Ikon bintang mencari Top 3 kawasan yang cocok dengan persona.',
             'The location icon finds the place or area you type. The star icon finds the Top 3 areas that match your persona.',
         ],
+        pemula: [
+            'Belum tahu mau tinggal di mana? Pakai mode Persona. Sudah punya incaran daerah? Pakai mode Tempat. Mode Rumah menampilkan listing yang dijual atau disewa.',
+            'Not sure where to live yet? Use Persona mode. Already have an area in mind? Use Place mode. Homes mode shows listings for sale or rent.',
+        ],
         syarat: 'klik',
         tugas: ['Klik salah satu ikon pada saklar mode untuk mencobanya.', 'Click either icon on the mode switch to try it.'],
         berhasil: ['Mode pencarian berpindah. Kamu bisa mengubahnya lagi kapan saja.', 'Search mode switched. You can change it again anytime.'],
@@ -70,6 +79,10 @@ const LANGKAH: Langkah[] = [
         isi: [
             'Mode lokasi: ketik nama tempat, misalnya "Stasiun Depok". Mode bintang: tulis kebutuhanmu, misalnya "dekat stasiun di Depok".',
             'Location mode: type a place name, e.g. "Depok Station". Star mode: describe what you need, e.g. "near a station in Depok".',
+        ],
+        pemula: [
+            'Tulis seperti sedang bercerita, misalnya "dekat sekolah dan tidak banjir di Bekasi". Sistem mengenali kebutuhan, kota, dan nama kelurahan.',
+            'Write it the way you would say it, e.g. "near a school and flood-free in Bekasi". The system picks up needs, cities, and neighbourhood names.',
         ],
         syarat: 'kirim',
         tugas: ['Ketik sesuatu di kolom pencarian, lalu tekan Enter.', 'Type something in the search box, then press Enter.'],
@@ -95,6 +108,10 @@ const LANGKAH: Langkah[] = [
             'Nyalakan Historis & Risiko, Ekosistem Mikro, Kualitas Udara, Inklusivitas, Mobilitas & Transit, dan Mesin Waktu sesuai yang ingin kamu lihat.',
             'Turn on History & Risk, Micro Ecosystem, Air Quality, Inclusivity, Mobility & Transit, and Time Machine as needed.',
         ],
+        pemula: [
+            'Layer itu lapisan informasi di atas peta. Mulailah dengan Historis & Risiko untuk melihat daerah rawan banjir.',
+            'A layer is a sheet of information on top of the map. Start with History & Risk to see flood-prone areas.',
+        ],
         syarat: 'klik',
         tugas: ['Klik tombol Layer yang menyala untuk melihat daftar layer.', 'Click the highlighted Layer button to see the layer list.'],
         berhasil: ['Daftar layer terbuka. Nyalakan yang kamu butuhkan.', 'The layer list is open. Switch on what you need.'],
@@ -119,6 +136,10 @@ const LANGKAH: Langkah[] = [
             'Dengan alat Titik, klik di mana saja pada peta untuk melihat skor bintang 0–3 per persona, beserta stasiun, gerbang tol, ruang hijau, dan risiko banjir di sekitarnya.',
             'With the Point tool, click anywhere on the map to see a 0–3 star score per persona, plus nearby stations, toll gates, green space, and flood risk.',
         ],
+        pemula: [
+            'Tiga bintang artinya fasilitas yang kamu butuhkan bisa dicapai dalam sekitar 15 menit. Nol bintang artinya masih jauh.',
+            'Three stars means the facilities you need are about 15 minutes away. Zero stars means they are still far.',
+        ],
         syarat: 'klik',
         tugas: ['Klik satu titik di peta.', 'Click any point on the map.'],
         berhasil: ['Titik terpilih. Skor dan detailnya muncul di panel kiri.', 'Point selected. Its scores and details appear in the left panel.'],
@@ -131,6 +152,10 @@ const LANGKAH: Langkah[] = [
             'Bandingkan waktu dan biaya mobil dengan transportasi umum dari titik A ke B, lengkap dengan opsi tol dan ganjil-genap.',
             'Compare travel time and cost by car and public transport from A to B, with toll and odd-even options.',
         ],
+        pemula: [
+            'Cocok untuk mengecek waktu ke kantor atau kampus dari calon rumah. Taruh A di rumah, B di tempat tujuan.',
+            'Handy for checking the trip to work or campus from a prospective home. Put A at the home and B at the destination.',
+        ],
         syarat: 'klik',
         tugas: ['Klik tombol Simulator Rute yang menyala.', 'Click the highlighted Route Simulator button.'],
         berhasil: ['Simulator terbuka. Klik peta untuk menaruh titik A dan B.', 'The simulator is open. Click the map to place points A and B.'],
@@ -142,6 +167,10 @@ const LANGKAH: Langkah[] = [
         isi: [
             'Gambar batas lahan di peta, lalu NalarRuang menghitung kapasitas bangunan, kavling, dan aturan zonanya.',
             'Draw a site boundary on the map and NalarRuang estimates building capacity, plots, and zoning rules.',
+        ],
+        pemula: [
+            'Untuk yang ingin membangun: gambar tanahnya, lalu lihat berapa rumah atau kamar kos yang muat.',
+            'For those planning to build: draw the land, then see how many houses or boarding rooms fit.',
         ],
         syarat: 'klik',
         tugas: ['Klik tombol Uji Lahan yang menyala.', 'Click the highlighted Site Test button.'],
@@ -192,9 +221,11 @@ type PanduanProps = {
     /** Dipanggil tiap pindah langkah dan saat tur ditutup: induk menutup panel yang terbuka agar target tidak tertutup. */
     onBersihkan?: () => void;
     paket?: PaketPanduan;
+    /** Mode Newbie: tampilkan penjelasan tambahan (`pemula`) di tiap langkah. */
+    pemula?: boolean;
 };
 
-export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap' }: PanduanProps) {
+export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = false }: PanduanProps) {
     const daftar = langkahPaket(paket);
     const { t } = useBahasa();
     const [i, setI] = useState(0);
@@ -351,6 +382,12 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap' }: PanduanPr
                             {t(l.judul)}
                         </h2>
                         <p className="nr-tur__isi">{t(l.isi)}</p>
+                        {pemula && l.pemula && (
+                            <p className="nr-tur__pemula">
+                                <strong>{t('Artinya untukmu: ', 'What this means for you: ')}</strong>
+                                {t(l.pemula)}
+                            </p>
+                        )}
                         {l.syarat && l.tugas && (
                             <p className={`nr-tur__tugas${tuntas ? ' is-tuntas' : ''}`} role="status">
                                 <Ikon name={tuntas ? 'check' : 'arrow-right'} size={14} strokeWidth={tuntas ? 3 : 2} />

@@ -36,6 +36,7 @@ import { PanelLayer, PanelProfilPersona, SliderTahun, TombolLayerPersona, Tombol
 import { DialogPersona, DrawerMenu, type TabMenu } from '@/Components/MenuPersona';
 import { Panduan, sudahLihatPanduan, type PaketPanduan } from '@/Components/Panduan';
 import { PanelListing, kunciToken } from '@/Components/PanelListing';
+import { bacaModeSesi, KartuTips, simpanModeSesi, tandaiTips, tipsTerlihat, TIPS, type ModePengguna } from '@/Components/TipsPemula';
 import type { PerumahanFeatureCollection } from '@/types/perumahan';
 
 /** Seluruh cakupan peta (barat, selatan, timur, utara): listing FR-24 sedikit, jadi diambil sekaligus lalu disaring di klien. */
@@ -90,6 +91,9 @@ export default function Peta() {
     const [persona, setPersona] = useState<Persona[]>([]);
     // Subpreferensi persona (fase 6): hanya di sesi, dikirim api.ts sebagai sub[].
     const [sub, setSub] = useState<SubPilihan>(() => bacaSubSesi());
+    // Mode Newbie/Pro (fase 7): hanya di sesi.
+    const [modePengguna, setModePengguna] = useState<ModePengguna | null>(() => bacaModeSesi());
+    const [tips, setTips] = useState<string | null>(null);
     const [dialogPersona, setDialogPersona] = useState(false);
     const [siap, setSiap] = useState(false);
     const [panduan, setPanduan] = useState<PaketPanduan | null>(null);
@@ -294,7 +298,13 @@ export default function Peta() {
     useEffect(() => {
         if (!siap || dialogPersona || panduanDicek.current) return;
         panduanDicek.current = true;
-        if (new URLSearchParams(window.location.search).has('panduan') || !sudahLihatPanduan()) setPanduan('lengkap');
+        // Pro tidak diberi tur; Newbie mendapat tur lengkap sekali per sesi.
+        if (new URLSearchParams(window.location.search).has('panduan')) setPanduan('lengkap');
+        else if (modePengguna === 'newbie' && !tipsTerlihat().includes('tur')) {
+            tandaiTips('tur');
+            setPanduan('lengkap');
+        }
+        else if (modePengguna !== 'pro' && !sudahLihatPanduan()) setPanduan('lengkap');
     }, [siap, dialogPersona]);
 
     const kabar = useCallback((teks: string, nada: NadaToast = 'info') => setToast({ teks, nada, kunci: Date.now() }), []);
@@ -303,6 +313,20 @@ export default function Peta() {
         const t = setTimeout(() => setToast(null), 4000);
         return () => clearTimeout(t);
     }, [toast]);
+
+    // Mode Newbie: tips sekali per fitur per sesi, saat panelnya pertama kali dibuka (tidak saat tur berjalan).
+    useEffect(() => {
+        if (modePengguna !== 'newbie' || panduan || dialogPersona) return;
+        const kunci = panelKanan === 'layer' || panelKanan === 'persona' ? panelKanan : panelKiri;
+        if (!kunci || !TIPS[kunci] || tipsTerlihat().includes(kunci)) return;
+        tandaiTips(kunci);
+        setTips(kunci);
+    }, [panelKiri, panelKanan, modePengguna, panduan, dialogPersona]);
+    useEffect(() => {
+        if (!tips) return;
+        const w = setTimeout(() => setTips(null), 12000);
+        return () => clearTimeout(w);
+    }, [tips]);
 
     // Persona sesi
     useEffect(() => {
@@ -1450,6 +1474,7 @@ export default function Peta() {
                     )}
                     {panelKiri === 'rute' && (
                         <SimulatorRute
+                            sederhana={modePengguna === 'newbie'}
                             a={ruteA}
                             b={ruteB}
                             menunggu={menunggu}
@@ -1547,6 +1572,12 @@ export default function Peta() {
                     <div className="nr-app__lapisan">
                         <div className="nr-scrim" onClick={() => setDrawer(null)} />
                         <DrawerMenu
+                            mode={modePengguna}
+                            onMode={(m) => {
+                                simpanModeSesi(m);
+                                setModePengguna(m);
+                                setTips(null);
+                            }}
                             tab={drawer}
                             onTab={setDrawer}
                             onTutup={() => setDrawer(null)}
@@ -1566,7 +1597,10 @@ export default function Peta() {
                         <DialogPersona
                             awal={persona}
                             subAwal={sub}
-                            onMulai={(p, s) => {
+                            modeAwal={modePengguna}
+                            onMulai={(p, s, m) => {
+                                simpanModeSesi(m);
+                                setModePengguna(m);
                                 simpanSubSesi(s);
                                 setSub(s);
                                 ubahPersonaSesi(p);
@@ -1577,9 +1611,12 @@ export default function Peta() {
                     </div>
                 )}
 
+                {tips && !panduan && !dialogPersona && <KartuTips kunci={tips} onTutup={() => setTips(null)} />}
+
                 {panduan && (
                     <Panduan
                         paket={panduan}
+                        pemula={modePengguna === 'newbie'}
                         onBersihkan={bersihkanUntukPanduan}
                         onSelesai={(dilewati) => {
                             setPanduan(null);
