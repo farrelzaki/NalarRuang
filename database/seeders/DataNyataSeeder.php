@@ -237,6 +237,10 @@ class DataNyataSeeder extends Seeder
                 'geometry' => $f['geometry'],
             ], $this->geojson($berkas)));
         }
+        // Peta genangan BNPB berasal dari raster sehingga tepinya kotak-kotak; dihaluskan (Chaikin, 2 putaran) agar
+        // tampil lebih alami (evaluasi tim 29 Nov 2026). Perubahan luasnya kecil, cakupan tetap sama.
+        DB::statement("UPDATE fitur_peta SET geom = ST_Multi(ST_ChaikinSmoothing(geom, 2)) WHERE jenis = 'genangan' AND GeometryType(geom) = 'MULTIPOLYGON'");
+        DB::statement("UPDATE fitur_peta SET geom = ST_ChaikinSmoothing(geom, 2) WHERE jenis = 'genangan' AND GeometryType(geom) = 'POLYGON'");
     }
 
     /**

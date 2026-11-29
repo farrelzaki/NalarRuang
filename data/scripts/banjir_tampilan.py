@@ -7,15 +7,50 @@ Peta hanya menggambar indeks >= 0,50 dalam tiga tingkat kepekatan (keputusan tim
 Indeks InaRISK adalah skor bahaya relatif dari bentuk lahan (Geomorphic Flood Index), bukan peluang
 atau kedalaman genangan.
 
+Tepi poligon dihaluskan dengan Chaikin (evaluasi tim 29 Nov 2026: bentuk kotak-kotak hasil raster terlihat kaku).
+
 Jalankan dari akar repo: python data/scripts/banjir_tampilan.py  (memakai cache petak banjir_inarisk.py)
+Hanya menghaluskan berkas yang sudah ada (tanpa cache petak): python data/scripts/banjir_tampilan.py --haluskan
 """
 import gzip
 import json
 import os
 import sys
 
-import cv2
-import numpy as np
+BERKAS = 'data/geojson/banjir_tampilan/inarisk_tampil.geojson.gz'
+PUTARAN_HALUS = 2
+
+
+def chaikin(cincin, putaran=PUTARAN_HALUS):
+    """Pemotongan sudut Chaikin pada cincin tertutup ([[lng, lat], ..., titik awal]); hasil tetap tertutup."""
+    titik = cincin[:-1]
+    for _ in range(putaran):
+        baru = []
+        for i, a in enumerate(titik):
+            b = titik[(i + 1) % len(titik)]
+            baru.append([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]])
+            baru.append([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]])
+        titik = baru
+    titik = [[round(x, 6), round(y, 6)] for x, y in titik]
+    return titik + [titik[0]]
+
+
+def haluskan_berkas():
+    with gzip.open(BERKAS, 'rt', encoding='utf8') as f:
+        fc = json.load(f)
+    for ft in fc['features']:
+        ft['geometry']['coordinates'] = [chaikin(r) for r in ft['geometry']['coordinates']]
+    with gzip.open(BERKAS, 'wt', encoding='utf8') as f:
+        json.dump(fc, f, separators=(',', ':'))
+    print('dihaluskan', len(fc['features']), 'poligon')
+
+
+if __name__ == '__main__' and '--haluskan' in sys.argv:
+    haluskan_berkas()
+    sys.exit(0)
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
 from banjir_inarisk import BARAT, LUAS_MIN_PX, PETAK, RES, SELATAN, TIMUR, UTARA, ambil  # noqa: E402
@@ -70,11 +105,12 @@ def main():
                 anak = hirarki[anak][0]
             for r in cincin:
                 r.append(r[0])
+            cincin = [chaikin(r) for r in cincin]
             fitur.append({'type': 'Feature', 'properties': {'tingkat': tingkat, 'indeks_min': lo, 'indeks_maks': min(hi, 1.0)},
                           'geometry': {'type': 'Polygon', 'coordinates': cincin}})
             n += 1
         print('tingkat', tingkat, n, 'poligon', flush=True)
-    with gzip.open('data/geojson/banjir_tampilan/inarisk_tampil.geojson.gz', 'wt', encoding='utf8') as f:
+    with gzip.open(BERKAS, 'wt', encoding='utf8') as f:
         json.dump({'type': 'FeatureCollection', 'features': fitur}, f, separators=(',', ':'))
     print('total', len(fitur))
 
