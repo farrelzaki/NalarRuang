@@ -453,7 +453,7 @@ input { font: inherit; }
 .nr-dialog__title { margin: 0; font: 400 42px/44px var(--font-fraunces); font-variation-settings: "SOFT" 0, "WONK" 1; color: var(--navy-900); }
 .nr-dialog__lead { margin: 12px 0 0; max-width: 560px; font: 400 15px/22px var(--font-sans); color: var(--ink-70); }
 .nr-dialog__cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.nr-dcard { position: relative; min-height: 240px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); text-align: left; display: flex; flex-direction: column; transition: transform 160ms ease-out, background-color 160ms ease-out; }
+.nr-dcard { position: relative; min-height: 200px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); text-align: left; display: flex; flex-direction: column; transition: transform 160ms ease-out, background-color 160ms ease-out; }
 .nr-dcard:hover { background: var(--white-50); }
 .nr-dcard[aria-checked="true"] { background: var(--white); transform: scale(1.02); box-shadow: var(--shadow-xl); }
 .nr-dcard__top { display: flex; align-items: flex-start; justify-content: space-between; color: var(--ink-40); margin-bottom: 16px; }
@@ -934,3 +934,23 @@ body:has(.nr-geser-inti) { user-select: none; -webkit-user-select: none; }
 .nr-pin-listing svg { transform: rotate(45deg); }
 .nr-pin-listing.is-aktif { background: var(--navy-900); color: var(--white); }
 .nr-pin-listing.is-baru { background: #e2553b; border-color: #e2553b; color: var(--white); }
+
+/* ---------- Subpreferensi persona (fase 6) ---------- */
+.nr-popt-wrap { display: flex; flex-direction: column; gap: 6px; }
+.nr-sub { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--white); }
+.nr-sub__toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; background: none; border: 0; text-align: left; font: 500 12px/16px var(--font-sans); color: var(--ink-70); }
+.nr-sub__toggle:hover { background: var(--ink-05); }
+.nr-sub__teks { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-sub__nama { font-weight: 700; color: var(--navy-900); }
+.nr-sub__daftar { display: flex; flex-direction: column; gap: 10px; padding: 4px 12px 12px; border-top: 1px solid var(--line); max-height: 260px; overflow-y: auto; }
+.nr-sub__grup { display: flex; flex-wrap: wrap; gap: 6px; }
+.nr-sub__judul { flex-basis: 100%; margin-top: 6px; font: 700 10px/14px var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-45); }
+.nr-sub__item { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--white); font: 600 12px/16px var(--font-sans); color: var(--ink-60); }
+.nr-sub__item .nr-cbox { width: 16px; height: 16px; border-radius: 4px; }
+.nr-sub__item[aria-checked="true"] { border-color: var(--navy-900); color: var(--navy-900); background: var(--ink-05); }
+.nr-dialog__sub { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-top: 16px; align-items: start; }
+.nr-dialog__subjudul { grid-column: 1 / -1; font: 700 11px/16px var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-50); }
+.nr-dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
+.nr-dcard { min-height: 180px; }
+.nr-rpanel--persona .nr-rpanel__body { max-height: calc(100vh - 140px); overflow-y: auto; }
+.nr-rpanel--persona .nr-popt { padding: 12px 16px; font-size: 16px; line-height: 24px; }

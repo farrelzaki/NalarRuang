@@ -12,6 +12,8 @@ import {
     type IsochroneMode,
     type Simbol,
 } from '@/lib/nalar';
+import type { SubPilihan } from '@/lib/nalar';
+import { PilihSub } from './PilihSub';
 import { Ikon, PanelKanan, SimbolPeta, Toggle, Wordmark } from './Dasar';
 
 export type StatusLayer = 'loading' | 'error' | undefined;
@@ -88,17 +90,20 @@ export function PanelLayer({ aktif, status, onToggle, onCobaLagi, subMati, onSub
     );
 }
 
-export function PanelProfilPersona({ terpilih, onUbah, onTutup }: { terpilih: Persona[]; onUbah: (p: Persona) => void; onTutup: () => void }) {
+export function PanelProfilPersona({ terpilih, onUbah, onTutup, sub, onUbahSub }: { terpilih: Persona[]; onUbah: (p: Persona) => void; onTutup: () => void; sub: SubPilihan; onUbahSub: (p: Persona, k: string[]) => void }) {
     const { t } = useBahasa();
     return (
         <PanelKanan title={t('Profil Persona', 'Persona Profile')} className="nr-rpanel--persona" onClose={onTutup}>
             {PERSONA_IDS.map((p) => {
                 const on = terpilih.includes(p);
                 return (
-                    <button key={p} type="button" className="nr-popt" role="checkbox" aria-checked={on} onClick={() => onUbah(p)}>
-                        {PERSONA[p].label}
-                        <span className="nr-cbox">{on && <Ikon name="check" size={12} strokeWidth={3} />}</span>
-                    </button>
+                    <div key={p} className="nr-popt-wrap">
+                        <button type="button" className="nr-popt" role="checkbox" aria-checked={on} onClick={() => onUbah(p)}>
+                            {PERSONA[p].label}
+                            <span className="nr-cbox">{on && <Ikon name="check" size={12} strokeWidth={3} />}</span>
+                        </button>
+                        {on && <PilihSub persona={p} pilihan={sub[p]} onUbah={(k) => onUbahSub(p, k)} ringkas />}
+                    </div>
                 );
             })}
         </PanelKanan>

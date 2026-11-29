@@ -50,6 +50,7 @@ class DataNyataSeeder extends Seeder
         $this->banjirTampil();
         $this->nonHunian();
         $this->hiburan();
+        $this->fasilitas();
         $this->halteBodetabek();
         $this->ruteBodetabek();
         $this->gazetteer();
@@ -280,6 +281,28 @@ class DataNyataSeeder extends Seeder
             'sumber' => 'OSM',
             'geometry' => $f['geometry'],
         ], $this->geojson(base_path('data/geojson/osm_tambahan/non_hunian.geojson.gz'))));
+    }
+
+    /**
+     * Fasilitas harian OSM untuk persona Family dan Wellness serta SPBU untuk Driver (fase 6, data/scripts/tarik_fasilitas.py).
+     * Tidak tampil sebagai layer peta; `jenis` = kategori agar kueri jarak memakai indeks.
+     */
+    private function fasilitas(): void
+    {
+        DB::table('fitur_peta')->where('layer_id', 'fasilitas')->delete();
+        $berkas = base_path('data/geojson/fasilitas/fasilitas.geojson.gz');
+        if (! is_file($berkas)) {
+            return;
+        }
+        $this->sisip(array_map(fn ($f) => [
+            'layer_id' => 'fasilitas',
+            'jenis' => $f['properties']['kategori'],
+            'nama' => $f['properties']['nama'] ?? null,
+            'atribut' => ['osm' => $f['properties']['osm'] ?? null],
+            'tahun' => null,
+            'sumber' => 'OSM',
+            'geometry' => $f['geometry'],
+        ], $this->geojson($berkas)));
     }
 
     private function hiburan(): void

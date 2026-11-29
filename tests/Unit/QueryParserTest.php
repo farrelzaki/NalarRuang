@@ -108,4 +108,12 @@ class QueryParserTest extends TestCase
         $this->assertNotContains('driver', $h['persona']);
         $this->assertNotContains('social_vibe', $h['persona']);
     }
+
+    public function test_kata_persona_baru(): void
+    {
+        $p = new QueryParser();
+        $this->assertSame(['family'], $p->parse('dekat sekolah dan masjid')['persona']);
+        $this->assertSame(['wellness'], $p->parse('dekat rumah sakit')['persona']);
+        $this->assertSame(['investor'], $p->parse('cocok untuk investasi')['persona']);
+    }
 }

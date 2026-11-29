@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Persona } from '@/types';
 import { PilihBahasa, useBahasa, type Dwi } from '@/lib/bahasa';
-import { PERSONA, PERSONA_IDS, SUMBER, type Simbol } from '@/lib/nalar';
+import { PERSONA, PERSONA_IDS, SUMBER, type Simbol, type SubPilihan } from '@/lib/nalar';
+import { PilihSub } from './PilihSub';
 import { Ikon, SimbolPeta, Wordmark } from './Dasar';
 import { DAFTAR_PAKET, type PaketPanduan } from './Panduan';
 
@@ -174,10 +175,11 @@ function AtribusiPeta() {
     );
 }
 
-export function DialogPersona({ awal, onMulai }: { awal: Persona[]; onMulai: (p: Persona[]) => void }) {
+export function DialogPersona({ awal, subAwal, onMulai }: { awal: Persona[]; subAwal: SubPilihan; onMulai: (p: Persona[], sub: SubPilihan) => void }) {
     const { t } = useBahasa();
     const [terpilih, setTerpilih] = useState<Persona[]>(awal);
     const [peringatan, setPeringatan] = useState(false);
+    const [sub, setSub] = useState<SubPilihan>(subAwal);
     const kartuPertama = useRef<HTMLButtonElement>(null);
     useEffect(() => kartuPertama.current?.focus(), []);
 
@@ -216,6 +218,14 @@ export function DialogPersona({ awal, onMulai }: { awal: Persona[]; onMulai: (p:
                         );
                     })}
                 </div>
+                {terpilih.length > 0 && (
+                    <div className="nr-dialog__sub">
+                        <span className="nr-dialog__subjudul">{t('Atur rincian (opsional)', 'Fine-tune (optional)')}</span>
+                        {PERSONA_IDS.filter((p) => terpilih.includes(p)).map((p) => (
+                            <PilihSub key={p} persona={p} pilihan={sub[p]} onUbah={(k) => setSub((s) => ({ ...s, [p]: k }))} />
+                        ))}
+                    </div>
+                )}
                 <div className="nr-dialog__foot">
                     {peringatan && (
                         <p className="nr-dialog__warn" role="alert">
@@ -226,7 +236,7 @@ export function DialogPersona({ awal, onMulai }: { awal: Persona[]; onMulai: (p:
                         type="button"
                         className="nr-dialog__go"
                         aria-disabled={terpilih.length === 0}
-                        onClick={() => (terpilih.length ? onMulai(terpilih) : setPeringatan(true))}
+                        onClick={() => (terpilih.length ? onMulai(terpilih, sub) : setPeringatan(true))}
                     >
                         {t('Mulai Jelajah', 'Start Exploring')}
                         <Ikon name="arrow-right" size={40} strokeWidth={1.75} />

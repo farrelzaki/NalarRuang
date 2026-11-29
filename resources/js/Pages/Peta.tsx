@@ -13,7 +13,7 @@ import { buatUid, dariServer, keZonaApi, rapikan } from '@/lib/layerLahan';
 import { luasM2 } from '@/lib/batasLahan';
 import { kebutuhanLuas, tempatkanZona } from '@/lib/penempatan';
 import { teksServer, useBahasa } from '@/lib/bahasa';
-import { bacaPersonaSesi, PERSONA, simpanPersonaSesi, SUBFITUR, type IsochroneMode, type Simbol } from '@/lib/nalar';
+import { bacaPersonaSesi, PERSONA, simpanPersonaSesi, SUBFITUR, type IsochroneMode, type Simbol, bacaSubSesi, simpanSubSesi, type SubPilihan } from '@/lib/nalar';
 import type { ModeKamera, TitikPeta } from '@/Map/PetaExplorer';
 import PetaPilihan, { type MesinPeta } from '@/Map/PetaPilihan';
 import { luasPoligonM2, teksLuas } from '@/Map/isiPeta';
@@ -88,6 +88,8 @@ function modeDefaultPersona(p: Persona[]): IsochroneMode {
 export default function Peta() {
     const { t, bahasa } = useBahasa();
     const [persona, setPersona] = useState<Persona[]>([]);
+    // Subpreferensi persona (fase 6): hanya di sesi, dikirim api.ts sebagai sub[].
+    const [sub, setSub] = useState<SubPilihan>(() => bacaSubSesi());
     const [dialogPersona, setDialogPersona] = useState(false);
     const [siap, setSiap] = useState(false);
     const [panduan, setPanduan] = useState<PaketPanduan | null>(null);
@@ -333,12 +335,18 @@ export default function Peta() {
         kabar(t('Preferensi persona tersimpan untuk sesi ini.', 'Persona preferences saved for this session.'), 'success');
     };
 
+    const ubahSub = (p: Persona, k: string[]) => {
+        const baru = { ...sub, [p]: k };
+        simpanSubSesi(baru);
+        setSub(baru);
+    };
+
     useEffect(() => {
         if (!detail) return;
         if (detail.jenis_geometri === 'titik') muatTitik({ lat: detail.lat, lng: detail.lng }, false, isoMode, isoMinutes);
         else if (detail.jenis_geometri === 'area') areaTerakhir.current && muatArea(areaTerakhir.current);
         else muatWilayah(detail.wilayah_id, false);
-    }, [persona]);
+    }, [persona, sub]);
 
     // Layer
     async function nyalakanLayer(k: LayerKey) {
@@ -1490,7 +1498,7 @@ export default function Peta() {
                                 onTutup={() => setPanelKanan(null)}
                             />
                         ) : (
-                            <PanelProfilPersona terpilih={persona} onUbah={balikPersona} onTutup={() => setPanelKanan(null)} />
+                            <PanelProfilPersona terpilih={persona} onUbah={balikPersona} onTutup={() => setPanelKanan(null)} sub={sub} onUbahSub={ubahSub} />
                         )}
                     </div>
                 )}
@@ -1557,7 +1565,10 @@ export default function Peta() {
                         <div className="nr-scrim nr-scrim--dialog" />
                         <DialogPersona
                             awal={persona}
-                            onMulai={(p) => {
+                            subAwal={sub}
+                            onMulai={(p, s) => {
+                                simpanSubSesi(s);
+                                setSub(s);
                                 ubahPersonaSesi(p);
                                 setDialogPersona(false);
                                 kabar(t('Preferensi persona tersimpan untuk sesi ini.', 'Persona preferences saved for this session.'), 'success');

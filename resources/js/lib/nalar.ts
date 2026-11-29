@@ -2,14 +2,128 @@
 import type { LayerKey, Persona } from '@/types';
 import type { Dwi } from './bahasa';
 
-export const PERSONA_IDS: Persona[] = ['commuter', 'driver', 'social_vibe', 'zen'];
+export const PERSONA_IDS: Persona[] = ['commuter', 'driver', 'social_vibe', 'zen', 'family', 'wellness', 'investor'];
 
 export const PERSONA: Record<Persona, { label: string; ikon: string; no: string; tag: Dwi; desc: Dwi }> = {
     commuter: { label: 'Commuter', ikon: 'tram-front', no: '01', tag: ['Akses transit paling utama', 'Transit access comes first'], desc: ['Mengutamakan akses transit, seperti stasiun dan halte.', 'Prioritises transit access, such as stations and bus stops.'] },
     driver: { label: 'Driver', ikon: 'car', no: '02', tag: ['Dekat Gerbang Tol', 'Toll Gate Nearby'], desc: ['Mengutamakan jangkauan waktu tempuh (isochrone) menuju gerbang tol terdekat.', 'Prioritises travel-time reach (isochrone) to the nearest toll gates.'] },
     social_vibe: { label: 'Social & Vibe', ikon: 'coffee', no: '03', tag: ['Dekat seru-serunya kota', 'Close to the city buzz'], desc: ['Mengutamakan hiburan, kafe, dan restoran.', 'Prioritises entertainment, cafés, and restaurants.'] },
     zen: { label: 'Zen', ikon: 'leaf', no: '04', tag: ['Tenang, hijau, bebas banjir', 'Quiet, green, flood-free'], desc: ['Mengutamakan akses ruang terbuka hijau, taman, perpustakaan, serta lokasi bebas dari risiko banjir.', 'Prioritises access to green open space, parks, libraries, and flood-free locations.'] },
+    family: { label: 'Family', ikon: 'house', no: '05', tag: ['Sekolah, ibadah, kebutuhan harian', 'Schools, worship, daily needs'], desc: ['Mengutamakan sekolah, tempat ibadah, pasar dan minimarket, serta taman bermain di dekat rumah.', 'Prioritises schools, places of worship, markets and convenience stores, and playgrounds near home.'] },
+    wellness: { label: 'Wellness', ikon: 'accessibility', no: '06', tag: ['Sehat dan bugar', 'Healthy and active'], desc: ['Mengutamakan rumah sakit, puskesmas, apotek, sarana olahraga, dan trotoar yang ramah kursi roda.', 'Prioritises hospitals, clinics, pharmacies, sports facilities, and wheelchair-friendly sidewalks.'] },
+    investor: { label: 'Investor', ikon: 'landmark', no: '07', tag: ['Zonasi dan proyek masa depan', 'Zoning and future projects'], desc: ['Mengutamakan zona RDTR yang cocok untuk hunian, KDB/KLB, dan kedekatan dengan proyek infrastruktur Mesin Waktu.', 'Prioritises residential RDTR zoning, building ratios (KDB/KLB), and proximity to Time Machine infrastructure projects.'] },
 };
+
+/**
+ * Subpreferensi tiap persona (fase 6), sama dengan PersonaScoring::SUB di server. `grup` = judul kelompok di
+ * dropdown. Pilihan hanya hidup di sesi klien (BR-6) dan dikirim sebagai `sub[]=persona.kunci`.
+ */
+export const SUB_PERSONA: Record<Persona, { kunci: string; label: Dwi; grup?: Dwi }[]> = {
+    commuter: [
+        { kunci: 'krl', label: ['KRL', 'KRL'] },
+        { kunci: 'mrt', label: ['MRT', 'MRT'] },
+        { kunci: 'lrt', label: ['LRT', 'LRT'] },
+        { kunci: 'halte_tj', label: ['Halte TransJakarta', 'TransJakarta stop'] },
+        { kunci: 'bus_kota', label: ['Bus kota Bodetabek', 'Bodetabek city bus'] },
+    ],
+    driver: [
+        { kunci: 'tol', label: ['Gerbang tol', 'Toll gate'] },
+        { kunci: 'spbu', label: ['SPBU', 'Petrol station'] },
+        { kunci: 'hindari_gg', label: ['Hindari ganjil-genap', 'Avoid odd-even roads'] },
+    ],
+    social_vibe: [
+        { kunci: 'kafe', label: ['Kafe', 'Café'] },
+        { kunci: 'restoran', label: ['Restoran', 'Restaurant'] },
+        { kunci: 'cepat_saji', label: ['Cepat saji', 'Fast food'] },
+        { kunci: 'mal', label: ['Mal', 'Mall'] },
+        { kunci: 'hiburan', label: ['Hiburan', 'Entertainment'] },
+    ],
+    zen: [
+        { kunci: 'taman', label: ['Taman/RTH', 'Parks/green space'] },
+        { kunci: 'udara', label: ['Udara bersih', 'Clean air'] },
+        { kunci: 'bebas_banjir', label: ['Bebas banjir', 'Flood-free'] },
+        { kunci: 'perpustakaan', label: ['Perpustakaan', 'Library'] },
+    ],
+    family: [
+        { kunci: 'paud', label: ['PAUD/TK', 'Preschool'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'sd', label: ['SD', 'Primary school'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'smp', label: ['SMP', 'Junior high'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'sma', label: ['SMA/SMK', 'Senior high'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'pesantren', label: ['Pesantren', 'Islamic boarding school'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'kampus', label: ['Kampus', 'University'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'bimbel', label: ['Bimbel', 'Tutoring centre'], grup: ['Pendidikan', 'Education'] },
+        { kunci: 'masjid', label: ['Masjid', 'Mosque'], grup: ['Ibadah', 'Worship'] },
+        { kunci: 'gereja', label: ['Gereja', 'Church'], grup: ['Ibadah', 'Worship'] },
+        { kunci: 'pura', label: ['Pura', 'Hindu temple'], grup: ['Ibadah', 'Worship'] },
+        { kunci: 'vihara', label: ['Vihara', 'Buddhist temple'], grup: ['Ibadah', 'Worship'] },
+        { kunci: 'klenteng', label: ['Klenteng', 'Chinese temple'], grup: ['Ibadah', 'Worship'] },
+        { kunci: 'pasar', label: ['Pasar', 'Market'], grup: ['Kebutuhan harian', 'Daily needs'] },
+        { kunci: 'supermarket', label: ['Supermarket', 'Supermarket'], grup: ['Kebutuhan harian', 'Daily needs'] },
+        { kunci: 'minimarket', label: ['Minimarket', 'Convenience store'], grup: ['Kebutuhan harian', 'Daily needs'] },
+        { kunci: 'atm', label: ['ATM/bank', 'ATM/bank'], grup: ['Kebutuhan harian', 'Daily needs'] },
+        { kunci: 'pos', label: ['Kantor pos', 'Post office'], grup: ['Kebutuhan harian', 'Daily needs'] },
+        { kunci: 'bermain', label: ['Taman bermain', 'Playground'], grup: ['Bermain', 'Play'] },
+    ],
+    wellness: [
+        { kunci: 'rs', label: ['Rumah sakit', 'Hospital'], grup: ['Kesehatan', 'Health'] },
+        { kunci: 'klinik', label: ['Puskesmas/klinik', 'Clinic'], grup: ['Kesehatan', 'Health'] },
+        { kunci: 'apotek', label: ['Apotek', 'Pharmacy'], grup: ['Kesehatan', 'Health'] },
+        { kunci: 'gym', label: ['Gym', 'Gym'], grup: ['Kebugaran', 'Fitness'] },
+        { kunci: 'olahraga', label: ['Gelanggang & lapangan', 'Sports centre & pitch'], grup: ['Kebugaran', 'Fitness'] },
+        { kunci: 'kolam_renang', label: ['Kolam renang', 'Swimming pool'], grup: ['Kebugaran', 'Fitness'] },
+        { kunci: 'trotoar', label: ['Trotoar & akses kursi roda', 'Sidewalks & wheelchair access'], grup: ['Aksesibilitas', 'Accessibility'] },
+    ],
+    investor: [
+        { kunci: 'zona', label: ['Zona RDTR', 'RDTR zoning'] },
+        { kunci: 'kdb_klb', label: ['KDB/KLB', 'Building ratios (KDB/KLB)'] },
+        { kunci: 'proyek', label: ['Proyek Mesin Waktu', 'Time Machine projects'] },
+    ],
+};
+
+/** Subpreferensi bawaan (sama dengan PersonaScoring::SUB_BAWAAN); persona lama = perilaku sebelum fase 6. */
+export const SUB_BAWAAN: Record<Persona, string[]> = {
+    commuter: ['krl', 'mrt', 'lrt'],
+    driver: ['tol'],
+    social_vibe: ['kafe', 'restoran', 'cepat_saji', 'mal', 'hiburan'],
+    zen: ['taman', 'udara'],
+    family: ['sd', 'smp', 'masjid', 'gereja', 'pura', 'vihara', 'klenteng', 'pasar', 'minimarket', 'bermain'],
+    wellness: ['rs', 'klinik', 'apotek', 'olahraga'],
+    investor: ['zona', 'kdb_klb', 'proyek'],
+};
+
+export type SubPilihan = Partial<Record<Persona, string[]>>;
+
+/** Nilai `sub[]` untuk API: hanya persona yang pilihannya berbeda dari bawaan, urut sesuai SUB_PERSONA. */
+export function subKeParam(sub: SubPilihan): string[] {
+    const keluar: string[] = [];
+    for (const p of PERSONA_IDS) {
+        const pilih = sub[p];
+        if (!pilih?.length) continue;
+        const urut = SUB_PERSONA[p].map((s) => s.kunci).filter((k) => pilih.includes(k));
+        if (urut.join() === SUB_BAWAAN[p].join()) continue;
+        urut.forEach((k) => keluar.push(`${p}.${k}`));
+    }
+    return keluar;
+}
+
+const KUNCI_SUB = 'nalarruang.sub';
+
+export function bacaSubSesi(): SubPilihan {
+    try {
+        const v = JSON.parse(sessionStorage.getItem(KUNCI_SUB) ?? '{}');
+        return v && typeof v === 'object' ? (v as SubPilihan) : {};
+    } catch {
+        return {};
+    }
+}
+
+export function simpanSubSesi(sub: SubPilihan): void {
+    try {
+        sessionStorage.setItem(KUNCI_SUB, JSON.stringify(sub));
+    } catch {
+        /* tanpa sessionStorage: pilihan hanya di memori */
+    }
+}
 
 export type IsochroneMode = 'pedestrian' | 'bicycle' | 'auto';
 

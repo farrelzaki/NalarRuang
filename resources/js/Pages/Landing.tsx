@@ -221,11 +221,11 @@ export default function Landing() {
                             },
                             {
                                 q: t(
-                                    'Apa makna dari keempat pilihan persona gaya hidup di NalarRuang?',
-                                    'What is the meaning of the four lifestyle persona choices in NalarRuang?'
+                                    'Apa makna dari ketujuh pilihan persona gaya hidup di NalarRuang?',
+                                    'What is the meaning of the seven lifestyle persona choices in NalarRuang?'
                                 ),
                                 a: t(
-                                    `Keempat persona ini adalah algoritma sistem kami untuk mencocokkan kondisi suatu kawasan dengan prioritas harian Anda: \n\n
+                                    `Ketujuh persona ini adalah algoritma sistem kami untuk mencocokkan kondisi suatu kawasan dengan prioritas harian Anda: \n\n
 
                             Commuter: Cocok bagi Anda yang mengandalkan transportasi umum. Sistem memprioritaskan kawasan Transit-Oriented Development (TOD) dan lokasi dengan akses jalan kaki terdekat menuju stasiun atau halte.
 
@@ -233,9 +233,17 @@ export default function Landing() {
 
                             Social & Vibe: Ditujukan bagi Anda yang mencari gaya hidup aktif dan dinamis. Sistem akan merekomendasikan lokasi yang dikelilingi oleh pusat hiburan, deretan kafe, dan kawasan komersial.
 
-                            Zen: Diciptakan bagi pencari ketenangan dan privasi. Sistem secara ketat menyaring kawasan yang asri, dekat dengan ruang terbuka hijau (RTH), serta memiliki tingkat polusi udara yang rendah.`,
+                            Zen: Diciptakan bagi pencari ketenangan dan privasi. Sistem secara ketat menyaring kawasan yang asri, dekat dengan ruang terbuka hijau (RTH), serta memiliki tingkat polusi udara yang rendah.
 
-                                    `These four personas are our system algorithms to match area conditions with your daily priorities:
+                            Family: Untuk keluarga. Sistem menilai jarak ke sekolah, tempat ibadah, pasar dan minimarket, serta taman bermain.
+
+                            Wellness: Untuk yang mengutamakan kesehatan. Sistem menilai jarak ke rumah sakit, puskesmas, apotek, sarana olahraga, dan trotoar ramah kursi roda.
+
+                            Investor: Untuk yang membeli atau membangun sebagai investasi. Sistem menilai zona RDTR, KDB/KLB, dan kedekatan dengan proyek infrastruktur Mesin Waktu.
+
+                            Setiap persona bisa diatur rinciannya, misalnya hanya SD dan masjid, lewat tombol Persona di peta.`,
+
+                                    `These seven personas are our system algorithms to match area conditions with your daily priorities:
 
                             Commuter: Ideal for those who rely on public transportation. The system prioritizes Transit-Oriented Development (TOD) areas and walkability to the nearest stations or bus stops.
 
@@ -243,7 +251,15 @@ export default function Landing() {
 
                             Social & Vibe: Aimed at those seeking an active and dynamic lifestyle. The system recommends locations surrounded by entertainment hubs, cafes, and commercial areas.
 
-                            Zen: Created for those seeking peace and privacy. The system strictly filters lush areas close to green open spaces (RTH) with low air pollution levels.`
+                            Zen: Created for those seeking peace and privacy. The system strictly filters lush areas close to green open spaces (RTH) with low air pollution levels.
+
+                            Family: For families. The system weighs distance to schools, places of worship, markets and convenience stores, and playgrounds.
+
+                            Wellness: For those who put health first. The system weighs distance to hospitals, clinics, pharmacies, sports facilities, and wheelchair-friendly sidewalks.
+
+                            Investor: For buying or building as an investment. The system weighs RDTR zoning, building ratios (KDB/KLB), and proximity to Time Machine infrastructure projects.
+
+                            Each persona can be fine-tuned, for example only primary schools and mosques, from the Persona button on the map.`
                                 )
                             },
                             {

@@ -4,7 +4,11 @@
  */
 import type { FeatureCollection, Geometry, LineString, MultiLineString, MultiPolygon, Point, Polygon } from 'geojson';
 
-export type Persona = 'commuter' | 'driver' | 'social_vibe' | 'zen';
+/** Empat persona SRS + Family, Wellness, Investor (evaluasi tim 29 Nov 2026). */
+export type Persona = 'commuter' | 'driver' | 'social_vibe' | 'zen' | 'family' | 'wellness' | 'investor';
+
+/** Satu kebutuhan subpreferensi di fakta/rincian inspect (fase 6). */
+export type RincianSub = { grup: string; label: string; nama: string | null; meter: number | null; jumlah?: number };
 
 export type LayerKey = 'historis_risiko' | 'ekosistem' | 'kualitas_udara' | 'inklusivitas' | 'mobilitas' | 'mesin_waktu' | 'rdtr';
 
@@ -65,6 +69,12 @@ export type FaktaFasilitas = {
     pm25?: number | null;
     banjir?: string | null;
     genangan_2020?: boolean;
+    /** Persona baru/subpreferensi pilihan: kebutuhan terdekat satu per satu. */
+    rincian?: RincianSub[];
+    ganjil_genap?: string | null;
+    zona?: string | null;
+    kdb?: number | null;
+    klb?: number | null;
 };
 
 export type InspectWilayah = {
@@ -77,6 +87,8 @@ export type InspectWilayah = {
     jumlah_fasilitas: Record<Persona, number>;
     /** Fasilitas utama terdekat dari batas kawasan; meter = 0 bila di dalam kawasan. */
     terdekat?: Record<Persona, { nama: string; meter: number } | null>;
+    /** Persona baru/subpreferensi pilihan: tiap kebutuhan (jumlah di dalam kawasan, terdekat dari batas). */
+    rincian?: Partial<Record<Persona, RincianSub[]>>;
     kesimpulan: string[];
     data_tidak_lengkap: boolean;
     udara?: { kategori: string | null; pm25: number | null; sumber: string };

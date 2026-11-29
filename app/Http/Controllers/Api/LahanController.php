@@ -628,6 +628,29 @@ class LahanController extends Controller
             $cocok[$p] = $this->skor->cocokWilayah($p, $b ? (float) $b->meter : null, $kualitasUdara);
         }
 
+        // Persona baru (fase 6) dengan subpreferensi bawaan: setiap kebutuhan paling jauh 2,5 km dari batas lahan.
+        foreach (PersonaScoring::PERSONA as $p) {
+            if (isset(InspectController::FASILITAS[$p])) {
+                continue;
+            }
+            [$cocok[$p], $terdekat[$p], $jumlah[$p]] = [true, null, 0];
+            foreach (PersonaScoring::grupJarak($p, PersonaScoring::SUB_BAWAAN[$p], 'f.') as $syarat) {
+                $b = DB::selectOne(
+                    "WITH l AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g)
+                     SELECT f.nama, ST_Distance(f.geom::geography, l.g::geography) AS meter,
+                            (SELECT count(*) FROM fitur_peta f, l WHERE {$syarat} AND ST_Intersects(f.geom, l.g)) AS n
+                     FROM fitur_peta f, l WHERE {$syarat} ORDER BY f.geom <-> l.g LIMIT 1",
+                    [$geojson],
+                );
+                $meter = $b ? (int) round((float) $b->meter) : null;
+                $jumlah[$p] += $b ? (int) $b->n : 0;
+                $cocok[$p] = $cocok[$p] && $meter !== null && $meter <= PersonaScoring::BATAS_WILAYAH;
+                if ($meter !== null && ($terdekat[$p] === null || $meter > $terdekat[$p]['meter'])) {
+                    $terdekat[$p] = ['nama' => (string) $b->nama, 'meter' => $meter];
+                }
+            }
+        }
+
         return [$cocok, $terdekat, $jumlah];
     }
 

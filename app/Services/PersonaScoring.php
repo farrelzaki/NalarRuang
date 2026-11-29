@@ -7,13 +7,105 @@ namespace App\Services;
  */
 class PersonaScoring
 {
-    public const PERSONA = ['commuter', 'driver', 'social_vibe', 'zen'];
+    /** Empat persona SRS ditambah Family, Wellness, Investor (evaluasi tim, disepakati Farrel 29 Nov 2026). */
+    public const PERSONA = ['commuter', 'driver', 'social_vibe', 'zen', 'family', 'wellness', 'investor'];
+
+    /** Persona lama: dengan subpreferensi bawaan, perilakunya tetap seperti sebelum fase 6. */
+    public const PERSONA_SRS = ['commuter', 'driver', 'social_vibe', 'zen'];
 
     public const LABEL = [
         'commuter' => 'Commuter',
         'driver' => 'Driver',
         'social_vibe' => 'Social & Vibe',
         'zen' => 'Zen',
+        'family' => 'Family',
+        'wellness' => 'Wellness',
+        'investor' => 'Investor',
+    ];
+
+    /**
+     * Subpreferensi per persona: kunci => [grup, syarat SQL di fitur_peta, label kalimat].
+     * Item dalam grup yang sama saling menggantikan (cukup salah satu terdekat, mis. moda transit atau tempat
+     * ibadah); grup berbeda adalah kebutuhan terpisah yang dirata-rata. Syarat memakai {f} sebagai awalan alias
+     * tabel. Item tanpa syarat (null) dihitung khusus: udara, bebas_banjir, hindari_gg, zona, kdb_klb.
+     */
+    public const SUB = [
+        'commuter' => [
+            'krl' => ['transit', "{f}jenis = 'stasiun' AND {f}atribut->>'moda' = 'krl'", 'stasiun KRL'],
+            'mrt' => ['transit', "{f}jenis = 'stasiun' AND {f}atribut->>'moda' = 'mrt'", 'stasiun MRT'],
+            'lrt' => ['transit', "{f}jenis = 'stasiun' AND {f}atribut->>'moda' = 'lrt'", 'stasiun LRT'],
+            'halte_tj' => ['transit', "{f}jenis = 'halte' AND {f}atribut->>'moda' = 'transjakarta'", 'halte TransJakarta'],
+            'bus_kota' => ['transit', "{f}jenis = 'halte' AND {f}atribut->>'moda' IN ('biskita', 'bus')", 'halte bus Bodetabek'],
+        ],
+        'driver' => [
+            'tol' => ['tol', "{f}jenis = 'tol'", 'gerbang tol'],
+            'spbu' => ['spbu', "{f}jenis = 'spbu'", 'SPBU'],
+            'hindari_gg' => [null, null, 'ruas ganjil-genap'],
+        ],
+        'social_vibe' => [
+            'kafe' => ['nongkrong', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Kafe'", 'kafe'],
+            'restoran' => ['nongkrong', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Restoran'", 'restoran'],
+            'cepat_saji' => ['nongkrong', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Makanan cepat saji'", 'tempat makan cepat saji'],
+            'mal' => ['nongkrong', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Mal'", 'mal'],
+            'hiburan' => ['nongkrong', "{f}jenis = 'poi' AND {f}atribut->>'kategori' LIKE 'Hiburan%'", 'tempat hiburan'],
+        ],
+        'zen' => [
+            'taman' => ['taman', "{f}jenis = 'rth' AND coalesce({f}atribut->>'kategori', '') NOT IN ('cemetery', 'golf_course') AND coalesce(({f}atribut->>'luas_m2')::float, 0) >= 1000", 'taman'],
+            'udara' => [null, null, 'kualitas udara'],
+            'bebas_banjir' => [null, null, 'bebas banjir'],
+            'perpustakaan' => ['perpustakaan', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Perpustakaan'", 'perpustakaan'],
+        ],
+        'family' => [
+            'paud' => ['paud', "{f}jenis = 'paud'", 'PAUD/TK'],
+            'sd' => ['sd', "{f}jenis = 'sd'", 'SD'],
+            'smp' => ['smp', "{f}jenis = 'smp'", 'SMP'],
+            'sma' => ['sma', "{f}jenis = 'sma'", 'SMA/SMK'],
+            'pesantren' => ['pesantren', "{f}jenis = 'pesantren'", 'pesantren'],
+            'kampus' => ['kampus', "{f}jenis = 'kampus'", 'kampus'],
+            'bimbel' => ['bimbel', "{f}jenis = 'bimbel'", 'bimbel'],
+            'masjid' => ['ibadah', "{f}jenis = 'masjid'", 'masjid'],
+            'gereja' => ['ibadah', "{f}jenis = 'gereja'", 'gereja'],
+            'pura' => ['ibadah', "{f}jenis = 'pura'", 'pura'],
+            'vihara' => ['ibadah', "{f}jenis = 'vihara'", 'vihara'],
+            'klenteng' => ['ibadah', "{f}jenis = 'klenteng'", 'klenteng'],
+            'pasar' => ['pasar', "{f}jenis = 'pasar'", 'pasar'],
+            'supermarket' => ['supermarket', "{f}jenis = 'supermarket'", 'supermarket'],
+            'minimarket' => ['minimarket', "{f}jenis = 'minimarket'", 'minimarket'],
+            'atm' => ['atm', "{f}jenis = 'atm'", 'ATM/bank'],
+            'pos' => ['pos', "{f}jenis = 'pos'", 'kantor pos'],
+            'bermain' => ['bermain', "{f}jenis = 'bermain'", 'taman bermain'],
+        ],
+        'wellness' => [
+            'rs' => ['rs', "{f}jenis = 'rs'", 'rumah sakit'],
+            'klinik' => ['klinik', "{f}jenis = 'klinik'", 'puskesmas/klinik'],
+            'apotek' => ['apotek', "{f}jenis = 'apotek'", 'apotek'],
+            'gym' => ['gym', "{f}jenis = 'gym'", 'gym'],
+            'olahraga' => ['olahraga', "{f}jenis = 'olahraga'", 'gelanggang/lapangan olahraga'],
+            'kolam_renang' => ['kolam_renang', "{f}jenis = 'kolam_renang'", 'kolam renang'],
+            'trotoar' => ['trotoar', "{f}jenis IN ('trotoar', 'akses')", 'trotoar/akses kursi roda'],
+        ],
+        'investor' => [
+            'zona' => [null, null, 'zona RDTR'],
+            'kdb_klb' => [null, null, 'KDB/KLB'],
+            'proyek' => ['proyek', "{f}jenis IN ('proyek', 'stasiun_rencana')", 'proyek infrastruktur'],
+        ],
+    ];
+
+    /** Subpreferensi bawaan bila klien tidak mengirim `sub[]`; untuk persona lama sama persis dengan perilaku sebelumnya. */
+    public const SUB_BAWAAN = [
+        'commuter' => ['krl', 'mrt', 'lrt'],
+        'driver' => ['tol'],
+        'social_vibe' => ['kafe', 'restoran', 'cepat_saji', 'mal', 'hiburan'],
+        'zen' => ['taman', 'udara'],
+        'family' => ['sd', 'smp', 'masjid', 'gereja', 'pura', 'vihara', 'klenteng', 'pasar', 'minimarket', 'bermain'],
+        'wellness' => ['rs', 'klinik', 'apotek', 'olahraga'],
+        'investor' => ['zona', 'kdb_klb', 'proyek'],
+    ];
+
+    /** Zona RDTR yang dinilai untuk Investor: hunian dan campuran paling tinggi, zona lindung dan sejenisnya nol. */
+    private const ZONA_INVESTOR = [
+        'Zona Perumahan' => 3, 'Zona Campuran' => 3, 'Zona Perdagangan dan Jasa' => 2, 'Zona Perkantoran' => 2,
+        'Zona Pariwisata' => 1, 'Zona Pelayanan Umum' => 1, 'Zona Kawasan Peruntukan Industri' => 1,
     ];
 
     /** Ambang jarak titik ke fasilitas utama, meter (15-minute city). */
@@ -143,6 +235,179 @@ class PersonaScoring
         }
 
         return $bintang <= 1 ? $kalimat.' Pertimbangkan lokasi lain.' : $kalimat;
+    }
+
+    /**
+     * Subpreferensi terpilih per persona dari parameter `sub[]` berbentuk "persona.kunci" (mis. "family.sd").
+     * Persona tanpa item sah memakai SUB_BAWAAN. Logika murni.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function subTerpilih(array $mentah): array
+    {
+        $ada = [];
+        foreach ($mentah as $item) {
+            [$p, $k] = array_pad(explode('.', (string) $item, 2), 2, '');
+            if (isset(self::SUB[$p][$k])) {
+                $ada[$p][$k] = true;
+            }
+        }
+        $keluar = [];
+        foreach (self::PERSONA as $p) {
+            // Urutan mengikuti SUB agar kunci cache dan kalimat stabil.
+            $keluar[$p] = isset($ada[$p]) ? array_values(array_intersect(array_keys(self::SUB[$p]), array_keys($ada[$p]))) : self::SUB_BAWAAN[$p];
+        }
+
+        return $keluar;
+    }
+
+    /** Persona lama dengan subpreferensi bawaan dihitung dengan cara lama (hasil identik dengan sebelum fase 6). */
+    public static function caraLama(string $persona, array $sub): bool
+    {
+        return in_array($persona, self::PERSONA_SRS, true) && $sub === self::SUB_BAWAAN[$persona];
+    }
+
+    /**
+     * Kebutuhan jarak dari subpreferensi: grup => syarat SQL (item satu grup digabung dengan OR).
+     *
+     * @return array<string, string>
+     */
+    public static function grupJarak(string $persona, array $sub, string $alias = ''): array
+    {
+        $grup = [];
+        foreach ($sub as $k) {
+            [$g, $syarat] = self::SUB[$persona][$k] ?? [null, null];
+            if ($g !== null && $syarat !== null) {
+                $grup[$g][] = '('.str_replace('{f}', $alias, $syarat).')';
+            }
+        }
+
+        return array_map(fn ($s) => '('.implode(' OR ', $s).')', $grup);
+    }
+
+    /** Label kalimat sebuah grup: label itemnya bila hanya satu, selain itu nama gabungan ("tempat ibadah"). */
+    public static function labelGrup(string $persona, string $grup, array $sub): string
+    {
+        $item = array_values(array_filter($sub, fn ($k) => (self::SUB[$persona][$k][0] ?? null) === $grup));
+        if (count($item) === 1) {
+            return self::SUB[$persona][$item[0]][2];
+        }
+
+        return match ($grup) {
+            'ibadah' => 'tempat ibadah',
+            'transit' => 'halte/stasiun',
+            'nongkrong' => 'tempat nongkrong',
+            default => $grup,
+        };
+    }
+
+    /**
+     * Bintang gabungan subpreferensi: tiap kebutuhan jarak dinilai dengan ambang 15-minute city (tidak ada = 0),
+     * komponen khusus (udara, zona, KDB/KLB) ikut dirata-rata bila datanya ada, lalu dibulatkan dan dikurangi
+     * penalti (banjir, ganjil-genap). null bila tidak ada komponen yang bisa dinilai.
+     *
+     * @param  array<string, ?float>  $jarak  grup => meter (null = tidak ada dalam jangkauan)
+     * @param  list<?int>  $khusus
+     */
+    public function bintangGabungan(array $jarak, array $khusus = [], int $penalti = 0): ?int
+    {
+        $nilai = array_map(fn ($m) => $this->bintangJarak($m) ?? 0, array_values($jarak));
+        foreach ($khusus as $b) {
+            if ($b !== null) {
+                $nilai[] = $b;
+            }
+        }
+        if (! $nilai) {
+            return null;
+        }
+
+        return max(0, (int) round(array_sum($nilai) / count($nilai)) - $penalti);
+    }
+
+    /** Investor: nilai zona RDTR di titik (null = di luar cakupan RDTR DKI). */
+    public function bintangZona(?string $zona): ?int
+    {
+        if ($zona === null || $zona === '') {
+            return null;
+        }
+
+        return self::ZONA_INVESTOR[$zona] ?? 0;
+    }
+
+    /** Investor: KLB makin tinggi makin besar potensi bangunan (null = tidak ada data). */
+    public function bintangKlb(?float $klb): ?int
+    {
+        return match (true) {
+            $klb === null => null,
+            $klb >= 3.5 => 3,
+            $klb >= 2.0 => 2,
+            $klb >= 1.0 => 1,
+            default => 0,
+        };
+    }
+
+    /**
+     * Kalimat kesimpulan titik untuk persona baru atau subpreferensi pilihan: menyebut tiap kebutuhan terdekat.
+     *
+     * @param  list<array{label: string, nama?: ?string, meter: ?int}>  $rincian
+     * @param  list<string>  $tambahan  frasa komponen khusus, mis. "zona Perumahan (RDTR DKI 2022)"
+     */
+    public function kesimpulanRincian(string $persona, int $bintang, array $rincian, array $tambahan = []): string
+    {
+        $bintang = max(0, min(3, $bintang));
+        $bagian = array_map(
+            fn ($r) => $r['meter'] === null
+                ? "belum ada {$r['label']} dalam jangkauan"
+                : "{$r['label']} terdekat".(! empty($r['nama']) ? " ({$r['nama']})" : '').' '.self::jarakTeks($r['meter']),
+            $rincian,
+        );
+        $bagian = array_merge($bagian, $tambahan);
+        $kalimat = 'Buat gaya hidup '.self::LABEL[$persona].': '.self::INTI[$bintang]
+            .($bagian ? ' karena '.self::gabungFrasa($bagian) : '').'.';
+
+        return $bintang <= 1 ? $kalimat.' Pertimbangkan lokasi lain.' : $kalimat;
+    }
+
+    /**
+     * Skor halus 0-1 untuk peringkat Top 3 (persona baru/subpreferensi pilihan) dari metrik wilayah yang sudah
+     * dihitung seeder: tiap kebutuhan = 1 - jarak terdekat/5 km, item satu grup diambil yang terdekat; komponen
+     * khusus (udara, zona, KLB) ikut dirata-rata bila datanya ada. Logika murni.
+     *
+     * @param  array<string, float|int>  $dSub  "persona.kunci" => meter dari pusat wilayah
+     */
+    public function skorCariSub(string $persona, array $sub, array $dSub, ?string $udara = null, ?string $zona = null, ?float $klb = null): float
+    {
+        $grup = [];
+        foreach ($sub as $k) {
+            $g = self::SUB[$persona][$k][0] ?? null;
+            if ($g !== null) {
+                $m = $dSub["{$persona}.{$k}"] ?? null;
+                $grup[$g] = $m === null ? ($grup[$g] ?? null) : min($grup[$g] ?? INF, (float) $m);
+            }
+        }
+        $nilai = array_map(fn ($m) => $m === null ? 0.0 : max(0.0, 1 - $m / 5000), array_values($grup));
+        if (in_array('udara', $sub, true)) {
+            $nilai[] = (self::UDARA[$udara ?? ''] ?? 0) / 3;
+        }
+        if (in_array('zona', $sub, true) && ($b = $this->bintangZona($zona)) !== null) {
+            $nilai[] = $b / 3;
+        }
+        if (in_array('kdb_klb', $sub, true) && ($b = $this->bintangKlb($klb)) !== null) {
+            $nilai[] = $b / 3;
+        }
+
+        return $nilai ? array_sum($nilai) / count($nilai) : 0.0;
+    }
+
+    /** "a, b dan c". */
+    public static function gabungFrasa(array $bagian): string
+    {
+        if (count($bagian) <= 1) {
+            return (string) ($bagian[0] ?? '');
+        }
+        $akhir = array_pop($bagian);
+
+        return implode(', ', $bagian).' dan '.$akhir;
     }
 
     /** "450 m" atau "2,1 km". */

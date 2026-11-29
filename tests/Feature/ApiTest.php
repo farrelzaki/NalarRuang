@@ -379,4 +379,33 @@ class ApiTest extends TestCase
             ]]),
         ]);
     }
+
+    public function test_persona_baru_dan_subpreferensi(): void
+    {
+        $titik = fn (string $jenis, float $lng, float $lat, string $nama) => DB::insert(
+            "INSERT INTO fitur_peta (layer_id, jenis, nama, atribut, sumber, geom, created_at, updated_at)
+             VALUES ('fasilitas', ?, ?, '{}'::jsonb, 'uji', ST_SetSRID(ST_MakePoint(?, ?), 4326), now(), now())",
+            [$jenis, $nama, $lng, $lat],
+        );
+        $titik('sd', 106.806, -6.206, 'SDN Uji');
+        $titik('masjid', 106.807, -6.204, 'Masjid Uji');
+        DemoPetaSeeder::hitungMetrikWilayah();
+
+        $r = $this->getJson('/api/inspect?lat=-6.2049&lng=106.8049&persona[]=family&sub[]=family.sd&sub[]=family.masjid')->assertOk();
+        $r->assertJsonPath('stars.family', 3)
+            ->assertJsonPath('fakta.family.rincian.0.label', 'SD')
+            ->assertJsonPath('stars.commuter', 3);
+        $this->assertStringContainsString('SD terdekat (SDN Uji)', $r->json('kesimpulan.0'));
+
+        // Subpreferensi persona lama: Commuter hanya halte TransJakarta (Halte Uji 2,2 km) -> bukan 3 lagi.
+        $r = $this->getJson('/api/inspect?lat=-6.2049&lng=106.8049&persona[]=commuter&sub[]=commuter.halte_tj')->assertOk();
+        $this->assertLessThan(3, $r->json('stars.commuter'));
+
+        $id = DB::selectOne("SELECT id FROM wilayah WHERE nama = 'Kebon Uji'")->id;
+        $this->getJson("/api/inspect?wilayah_id={$id}&persona[]=family&sub[]=family.sd")
+            ->assertOk()->assertJsonPath('match.family', true)->assertJsonPath('rincian.family.0.jumlah', 1);
+
+        $this->getJson('/api/search?persona[]=family&sub[]=family.sd')->assertOk()
+            ->assertJsonPath('hasil.0.nama', 'Kebon Uji');
+    }
 }

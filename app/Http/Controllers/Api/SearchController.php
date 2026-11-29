@@ -27,6 +27,7 @@ class SearchController extends Controller
 
         $kota = array_values(array_filter(array_merge($hasil['kota'], (array) $request->query('kota', []))));
         $personaSesi = array_values(array_intersect((array) $request->query('persona', []), PersonaScoring::PERSONA));
+        $sub = PersonaScoring::subTerpilih(array_map('strval', (array) $request->query('sub', [])));
         $persona = $hasil['persona'] ?: array_values(array_diff($personaSesi, $hasil['persona_dibalik']));
         if (! $persona) {
             $persona = $hasil['urutkan'] === 'jauh_dari_tol' ? ['zen'] : ['commuter'];
@@ -65,7 +66,8 @@ class SearchController extends Controller
                    (atribut->>'d_commuter')::float AS d_commuter, (atribut->>'d_driver')::float AS d_driver,
                    (atribut->>'d_social')::float AS d_social, (atribut->>'n_poi')::int AS n_poi,
                    (atribut->>'d_rth')::float AS d_rth, (atribut->>'porsi_banjir')::float AS porsi_banjir,
-                   (atribut->>'porsi_genangan')::float AS porsi_genangan, (atribut->>'pm25')::float AS pm25
+                   (atribut->>'porsi_genangan')::float AS porsi_genangan, (atribut->>'pm25')::float AS pm25,
+                   atribut->'d_sub' AS d_sub, atribut->>'zona_pusat' AS zona_pusat, (atribut->>'klb_pusat')::float AS klb_pusat
             FROM wilayah {$syaratKota}
         ", $nilai);
 
@@ -80,6 +82,13 @@ class SearchController extends Controller
                 'social_vibe' => 0.5 * $dekat($b->d_social, 3000) + 0.5 * min(1, $b->n_poi / 10),
                 'zen' => 0.6 * ($udara / 3) + 0.4 * $dekat($b->d_rth, 3000),
             ];
+            $dSub = json_decode((string) ($b->d_sub ?? '{}'), true) ?: [];
+            foreach ($persona as $p) {
+                if (! PersonaScoring::caraLama($p, $sub[$p])) {
+                    $s[$p] = $this->skor->skorCariSub($p, $sub[$p], $dSub, $b->kualitas_udara, $b->zona_pusat, $b->klb_pusat);
+                }
+            }
+            $b->d_sub_arr = $dSub;
             $kriteria = array_map(fn ($p) => $s[$p], $persona);
             if ($hasil['urutkan'] === 'jauh_dari_tol') {
                 // "Tidak mau dekat tol": makin jauh dari gerbang tol makin baik (penuh pada 5 km).
@@ -88,7 +97,8 @@ class SearchController extends Controller
             $match = array_sum($kriteria) / count($kriteria) * 100;
             // Banjir: indeks bahaya InaRISK atau genangan nyata Januari 2020 (BNPB), mana yang lebih luas.
             $banjir = max((float) ($b->porsi_banjir ?? 0), (float) ($b->porsi_genangan ?? 0));
-            $match -= $banjir * ($hasil['hindari_banjir'] ? 70 : 20);
+            $hindari = $hasil['hindari_banjir'] || (in_array('zen', $persona, true) && in_array('bebas_banjir', $sub['zen'], true));
+            $match -= $banjir * ($hindari ? 70 : 20);
             $disebut = in_array($b->id, $cocokNama, true);
             $peringkat[] = [
                 'b' => $b, 'match' => max(5, min(97, (int) round(35 + $match * 0.65))), 'skor' => $match, 'banjir' => $banjir,
@@ -121,7 +131,7 @@ class SearchController extends Controller
                 'match' => $r['match'],
                 'pusat' => ['lat' => (float) $r['b']->lat, 'lng' => (float) $r['b']->lng],
                 'geometri' => $geometri[$r['b']->id] ?? null,
-                'alasan' => $this->alasan($r['b'], $persona, $hasil),
+                'alasan' => $this->alasan($r['b'], $persona, $hasil, $sub),
             ], $teratas),
         ]);
     }
@@ -156,9 +166,30 @@ class SearchController extends Controller
     }
 
     /** Alasan singkat Top 3; kriteria yang dicari disebut lebih dulu. */
-    private function alasan(object $b, array $persona, array $hasil): string
+    private function alasan(object $b, array $persona, array $hasil, array $sub = []): string
     {
         $bagian = [];
+        // Persona baru/subpreferensi: kebutuhan terdekat dari pusat kawasan (maks. tiga per persona).
+        foreach ($persona as $p) {
+            if (! isset($sub[$p]) || PersonaScoring::caraLama($p, $sub[$p])) {
+                continue;
+            }
+            $grup = [];
+            foreach ($sub[$p] as $k) {
+                $g = PersonaScoring::SUB[$p][$k][0] ?? null;
+                $m = $b->d_sub_arr["{$p}.{$k}"] ?? null;
+                if ($g !== null && $m !== null) {
+                    $grup[$g] = min($grup[$g] ?? INF, (float) $m);
+                }
+            }
+            asort($grup);
+            foreach (array_slice($grup, 0, 3, true) as $g => $m) {
+                $bagian[] = PersonaScoring::labelGrup($p, $g, $sub[$p]).' '.$this->km($m);
+            }
+            if ($p === 'investor' && $b->zona_pusat) {
+                $bagian[] = mb_strtolower($b->zona_pusat);
+            }
+        }
         if (in_array('zen', $persona, true) && $b->pm25 !== null) {
             $bagian[] = 'PM2.5 '.number_format($b->pm25, 0, ',', '.').' µg/m³';
         }

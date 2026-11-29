@@ -10,7 +10,12 @@
     "social_vibe": ["kafe", "cafe", "café", "kopi", "ngopi", "nongkrong", "hangout", "restoran", "resto", "kuliner", "jajan", "mall", "mal", "ramai", "rame", "hiburan", "bioskop", "gym", "pusat kota", "kehidupan malam",
       "coffee", "restaurant", "nightlife", "entertainment", "lively", "food", "cinema", "vibrant"],
     "zen": ["hijau", "taman", "tenang", "asri", "sejuk", "adem", "sepi", "alam", "pepohonan", "udara bersih", "udara segar", "tidak bising", "jauh dari keramaian", "jauh dari kebisingan", "damai",
-      "green", "park", "quiet", "calm", "peaceful", "nature", "clean air", "fresh air", "away from crowds"]
+      "green", "park", "quiet", "calm", "peaceful", "nature", "clean air", "fresh air", "away from crowds"],
+    "family": ["sekolah", "sd", "smp", "sma", "smk", "tk", "paud", "pesantren", "kampus", "bimbel", "masjid", "musholla", "gereja", "pura", "vihara", "klenteng", "tempat ibadah", "pasar", "supermarket", "minimarket", "keluarga", "anak", "tempat bermain",
+      "school", "mosque", "church", "temple", "market", "family", "kids", "playground"],
+    "wellness": ["rumah sakit", "puskesmas", "klinik", "apotek", "dokter", "olahraga", "lapangan", "kolam renang", "berenang", "fitness", "kursi roda",
+      "hospital", "clinic", "pharmacy", "sports", "swimming", "wellness", "healthcare"],
+    "investor": ["investasi", "investor", "invest", "zonasi", "rdtr", "kdb", "klb", "prospek", "proyek", "nilai tanah", "investment", "zoning", "upcoming project"]
   },
 
   "pembalik": {

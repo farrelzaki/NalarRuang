@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Services\PersonaScoring;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,26 @@ class DemoPetaSeeder extends Seeder
             FROM (SELECT id, ST_PointOnSurface(geom) AS c FROM wilayah) m
             WHERE m.id = w.id
         SQL);
+
+        // Fase 6: jarak pusat wilayah ke tiap subpreferensi (d_sub."persona.kunci"), serta zona dan KLB RDTR di pusatnya.
+        $pasangan = [];
+        foreach (PersonaScoring::SUB as $p => $item) {
+            foreach ($item as $k => [$grup, $syarat]) {
+                if ($syarat !== null) {
+                    $sql = str_replace('{f}', 'f.', $syarat);
+                    $pasangan[] = "'{$p}.{$k}', (SELECT round(ST_Distance(f.geom::geography, m.c::geography)) FROM fitur_peta f WHERE {$sql} ORDER BY f.geom <-> m.c LIMIT 1)";
+                }
+            }
+        }
+        DB::statement('
+            UPDATE wilayah w SET atribut = w.atribut || jsonb_build_object(
+                \'d_sub\', jsonb_strip_nulls(jsonb_build_object('.implode(', ', $pasangan).')),
+                \'zona_pusat\', (SELECT z.atribut->>\'zona\' FROM fitur_peta z WHERE z.layer_id = \'zonasi\' AND ST_Intersects(z.geom, m.c) LIMIT 1),
+                \'klb_pusat\', (SELECT (z.atribut->>\'klb\')::float FROM fitur_peta z WHERE z.layer_id = \'zonasi\' AND ST_Intersects(z.geom, m.c) LIMIT 1)
+            )
+            FROM (SELECT id, ST_PointOnSurface(geom) AS c FROM wilayah) m
+            WHERE m.id = w.id
+        ');
     }
 
     private function baca(string $berkas): array

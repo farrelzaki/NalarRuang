@@ -1,5 +1,5 @@
 /** Detail Lokasi / Point Inspector (8.3–8.7, FR-08, FR-09, FR-17). Titik: bintang; wilayah: centang (SRS v1.2). */
-import type { FaktaFasilitas, InspectResponse, Persona } from '@/types';
+import type { FaktaFasilitas, InspectResponse, Persona, RincianSub } from '@/types';
 import { teksServer, useBahasa, type Bahasa } from '@/lib/bahasa';
 import { cx, FRASA, PERSONA, PERSONA_IDS, type Simbol } from '@/lib/nalar';
 import { Bintang, Ikon, Keadaan, SimbolPeta } from './Dasar';
@@ -103,8 +103,78 @@ const UDARA: Record<string, [string, string]> = {
     berbahaya: ['berbahaya', 'hazardous'],
 };
 
+/** Label kebutuhan dari server (PersonaScoring::SUB) dalam bahasa Inggris. */
+const LABEL_EN: Record<string, string> = {
+    'stasiun KRL': 'KRL station', 'stasiun MRT': 'MRT station', 'stasiun LRT': 'LRT station', 'halte TransJakarta': 'TransJakarta stop',
+    'halte bus Bodetabek': 'Bodetabek bus stop', 'halte/stasiun': 'stop or station', 'gerbang tol': 'toll gate', SPBU: 'petrol station',
+    kafe: 'café', restoran: 'restaurant', 'tempat makan cepat saji': 'fast-food place', mal: 'mall', 'tempat hiburan': 'entertainment venue',
+    'tempat nongkrong': 'hangout spot', taman: 'park', perpustakaan: 'library', 'PAUD/TK': 'preschool', SD: 'primary school',
+    SMP: 'junior high school', 'SMA/SMK': 'senior high school', pesantren: 'Islamic boarding school', kampus: 'university', bimbel: 'tutoring centre',
+    masjid: 'mosque', gereja: 'church', pura: 'Hindu temple', vihara: 'Buddhist temple', klenteng: 'Chinese temple', 'tempat ibadah': 'place of worship',
+    pasar: 'market', supermarket: 'supermarket', minimarket: 'convenience store', 'ATM/bank': 'ATM or bank', 'kantor pos': 'post office',
+    'taman bermain': 'playground', 'rumah sakit': 'hospital', 'puskesmas/klinik': 'clinic', apotek: 'pharmacy', gym: 'gym',
+    'gelanggang/lapangan olahraga': 'sports centre or pitch', 'kolam renang': 'swimming pool', 'trotoar/akses kursi roda': 'sidewalk or wheelchair access',
+    'proyek infrastruktur': 'infrastructure project',
+};
+
+function gabung(bagian: string[], en: boolean): string {
+    if (bagian.length <= 1) return bagian[0] ?? '';
+    return `${bagian.slice(0, -1).join(', ')} ${en ? 'and' : 'dan'} ${bagian[bagian.length - 1]}`;
+}
+
+const angkaDesimal = (n: number, bahasa: Bahasa) => n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: 1 });
+
+/** Kesimpulan titik persona baru/subpreferensi pilihan: tiap kebutuhan terdekat, lalu komponen khusus. */
+function kalimatRincian(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa): string {
+    const en = bahasa === 'en';
+    const bagian = (f.rincian ?? []).map((r) => {
+        const l = en ? (LABEL_EN[r.label] ?? r.label) : r.label;
+        const n = r.nama ? ` (${r.nama})` : '';
+        if (r.meter == null) return en ? `there is no ${l} within reach` : `belum ada ${l} dalam jangkauan`;
+        return en ? `the nearest ${l}${n} is ${jarak(r.meter, bahasa)} away` : `${l} terdekat${n} ${jarak(r.meter, bahasa)}`;
+    });
+    if (f.kualitas_udara !== undefined) {
+        const u = UDARA[f.kualitas_udara ?? ''] ?? ['belum diketahui', 'unknown'];
+        bagian.push(en ? `the air quality is ${u[1]}` : `kualitas udara ${u[0]}`);
+    }
+    if (f.genangan_2020 !== undefined) {
+        const rawan = f.banjir === 'sedang' || f.banjir === 'tinggi' || f.genangan_2020;
+        bagian.push(rawan ? (en ? 'the spot is flood-prone or has flooded before' : 'lokasi ini rawan atau pernah tergenang banjir') : en ? 'it is outside flood-prone areas' : 'tidak berada di area rawan banjir');
+    }
+    if (f.ganjil_genap !== undefined) {
+        const gg = f.ganjil_genap;
+        bagian.push(gg != null ? (en ? `it is near the odd-even road${gg ? ` ${gg}` : ''}` : `dekat ruas ganjil-genap${gg ? ` ${gg}` : ''}`) : en ? 'it is away from odd-even roads' : 'jauh dari ruas ganjil-genap');
+    }
+    if (f.zona !== undefined) {
+        bagian.push(f.zona ? (en ? `it lies in ${teksServer(f.zona)} (Jakarta RDTR 2022)` : `berada di ${f.zona} (RDTR DKI 2022)`) : en ? 'RDTR zoning is not available here yet (Jakarta only)' : 'zona RDTR belum tersedia di sini (baru DKI Jakarta)');
+    }
+    if (f.klb != null) bagian.push(`KLB ${angkaDesimal(f.klb, bahasa)}`);
+    const label = PERSONA[p].label;
+    const inti = INTI[Math.max(0, Math.min(3, s))][en ? 1 : 0];
+    const alasan = bagian.length ? (en ? ` because ${gabung(bagian, en)}` : ` karena ${gabung(bagian, en)}`) : '';
+    const k = en ? `For the ${label} lifestyle: ${inti}${alasan}.` : `Buat gaya hidup ${label}: ${inti}${alasan}.`;
+    return s <= 1 ? k + (en ? ' Consider other locations.' : ' Pertimbangkan lokasi lain.') : k;
+}
+
+/** Kesimpulan wilayah persona baru/subpreferensi pilihan: jumlah tiap kebutuhan di kawasan atau jaraknya dari batas. */
+function kalimatWilayahRincian(p: Persona, cocok: boolean, rincian: RincianSub[], bahasa: Bahasa): string {
+    const en = bahasa === 'en';
+    const bagian = rincian.map((r) => {
+        const l = en ? (LABEL_EN[r.label] ?? r.label) : r.label;
+        if ((r.jumlah ?? 0) > 0) return en ? `${r.jumlah} × ${l} in this area` : `${r.jumlah} ${l} di kawasan ini`;
+        if (r.meter != null) return en ? `the nearest ${l} is ${jarak(r.meter, bahasa)} from the boundary` : `${l} terdekat ${jarak(r.meter, bahasa)} dari batas`;
+        return en ? `no ${l} nearby` : `belum ada ${l} di sekitarnya`;
+    });
+    const label = PERSONA[p].label;
+    const isi = bagian.length ? `: ${gabung(bagian, en)}` : '';
+    return cocok
+        ? en ? `A match for the ${label} lifestyle${isi}.` : `Cocok untuk gaya hidup ${label}${isi}.`
+        : en ? `Not yet a match for the ${label} lifestyle${isi}.` : `Belum cocok untuk gaya hidup ${label}${isi}.`;
+}
+
 /** Kesimpulan titik yang menyebut alasannya (T-033), mis. stasiun terdekat dan jaraknya. */
 function kalimatTitik(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa): string {
+    if (f.rincian) return kalimatRincian(p, s, f, bahasa);
     const en = bahasa === 'en';
     const label = PERSONA[p].label;
     const j = jarak(f.meter, bahasa);
@@ -150,6 +220,9 @@ export function kalimatWilayah(p: Persona, cocok: boolean, n: number, bahasa: Ba
         driver: ['gerbang tol', 'toll gate', 'toll gates'],
         social_vibe: ['kafe, restoran, mal, atau perpustakaan', 'café, restaurant, mall, or library', 'cafés, restaurants, malls, or libraries'],
         zen: ['ruang hijau', 'green space', 'green spaces'],
+        family: ['fasilitas keluarga', 'family facility', 'family facilities'],
+        wellness: ['fasilitas kesehatan dan olahraga', 'health or sports facility', 'health and sports facilities'],
+        investor: ['proyek infrastruktur', 'infrastructure project', 'infrastructure projects'],
     };
     const [id, satu, banyak] = benda[p];
     // Tidak ada di dalam kawasan: sebutkan yang terdekat di luar batas (cocok bila <= 2,5 km, TBD-09).
@@ -178,6 +251,9 @@ function jarakLuar(p: Persona, d: { nama: string; meter: number }, bahasa: Bahas
         driver: ['Gerbang Tol ', ' toll gate'],
         social_vibe: ['', ''],
         zen: ['', ''],
+        family: ['', ''],
+        wellness: ['', ''],
+        investor: ['', ''],
     };
     const nama = d.nama ? (en ? `${d.nama}${awalan[p][1]}` : `${awalan[p][0]}${d.nama}`) : '';
     const j = jarak(d.meter, bahasa);
@@ -257,6 +333,8 @@ function IsiDetail({ data, sesi }: { data: InspectResponse; sesi: Persona[] }) {
             const f = data.fakta?.[p];
             return f ? kalimatTitik(p, s, f, bahasa) : t(`Buat gaya hidup ${label}: ${FRASA[s][0]}`, `For the ${label} lifestyle: ${FRASA[s][1]}`);
         }
+        const rincian = data.rincian?.[p];
+        if (rincian) return kalimatWilayahRincian(p, data.match[p], rincian, bahasa);
         return kalimatWilayah(p, data.match[p], data.jumlah_fasilitas?.[p] ?? 0, bahasa, data.terdekat?.[p] ?? null);
     }).filter((k): k is string => k !== null);
 
