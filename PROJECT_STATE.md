@@ -318,3 +318,12 @@ sekali per sesi dengan kotak "Artinya untukmu" di tiap langkah, tips sekali per 
 dan opsi tol/ganjil-genap/BBM di Simulator Rute dilipat. Pro = tanpa tur dan tips, semua opsi terbuka. Mode di
 sessionStorage dan bisa diganti di Menu > Panduan.
 
+
+**Hosting ulang 6 Des 2026 (akun Heroku lama tidak bisa diakses).** Situs kini di Render (web service Docker, paket Free,
+Singapura) dengan database Neon (Free, Singapura, PostGIS 3.6). Alamat: https://nalarruang.onrender.com. File baru:
+`Dockerfile`, `docker/mulai.sh`, `.dockerignore`. `Procfile` dibiarkan untuk Heroku. Saat container menyala, Apache hidup
+dulu lalu `migrate` dan `nalar:muat-data` jalan di latar belakang (batas memori PHP 450M, bawaan 128M tidak cukup untuk
+seeder). Variabel lingkungan di Render: `APP_KEY`, `APP_ENV=production`, `APP_DEBUG=false`, `LOG_CHANNEL=stderr`,
+`DB_CONNECTION=pgsql`, `DB_URL` (koneksi langsung Neon, tanpa pooler), `DB_SSLMODE=require`, `SESSION_DRIVER=file`,
+`CACHE_STORE=database`, `QUEUE_CONNECTION=sync`. Tanpa auto-deploy: setelah merge ke `main`, picu Manual Deploy di dashboard
+Render. Paket Free tidur setelah 15 menit tanpa trafik dan butuh sekitar 1 menit untuk bangun. Data persil belum diimpor.
