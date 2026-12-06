@@ -316,12 +316,10 @@ class InspectController extends Controller
             $fakta['pm25'] = $wilayah->pm25 === null ? null : (float) $wilayah->pm25;
             $tambahan[] = 'kualitas udara '.(PersonaScoring::LABEL_UDARA[$wilayah->kualitas_udara ?? ''] ?? 'belum diketahui');
         }
-        if (in_array('bebas_banjir', $sub, true)) {
+        if ($p === 'zen') {
+            // Banjir bukan kriteria skor Zen (keputusan PM, 6 Des 2026): hanya fakta risiko untuk catatan di kesimpulan.
             $fakta['banjir'] = $banjir;
             $fakta['genangan_2020'] = $genangan;
-            $rawan = in_array($banjir, ['sedang', 'tinggi'], true) || $genangan;
-            $penalti += $rawan ? 1 : 0;
-            $tambahan[] = $rawan ? 'lokasi ini rawan atau pernah tergenang banjir' : 'tidak berada di area rawan banjir';
         }
         if (in_array('hindari_gg', $sub, true)) {
             $gg = DB::selectOne(
@@ -381,12 +379,12 @@ class InspectController extends Controller
 
     /**
      * Wilayah/area untuk persona baru atau subpreferensi pilihan: cocok bila setiap kebutuhan ada di dalam kawasan
-     * atau paling jauh 2,5 km dari batasnya (aturan TBD-09 yang sama), ditambah syarat udara/banjir/zona bila dipilih.
+     * atau paling jauh 2,5 km dari batasnya (aturan TBD-09 yang sama), ditambah syarat udara/zona bila dipilih (banjir bukan syarat; hanya ditampilkan sebagai risiko).
      *
      * @param  string  $sumber  subkueri FROM yang menghasilkan kolom `g` dengan alias `a`
      * @return array{cocok: bool, jumlah: int, terdekat: ?array, rincian: list<array>}
      */
-    private function kawasanSub(string $p, string $sumber, array $ikat, ?string $udara, float $porsiBanjir): array
+    private function kawasanSub(string $p, string $sumber, array $ikat, ?string $udara): array
     {
         $sub = $this->sub[$p];
         $cocok = true;
@@ -411,9 +409,6 @@ class InspectController extends Controller
         }
         if (in_array('udara', $sub, true)) {
             $cocok = $cocok && in_array($udara, ['sehat', 'kurang_sehat'], true);
-        }
-        if (in_array('bebas_banjir', $sub, true)) {
-            $cocok = $cocok && $porsiBanjir < 0.25;
         }
 
         return [
@@ -675,14 +670,13 @@ class InspectController extends Controller
 
         $cocok = [];
         $rincian = [];
-        $banjirWilayah = DB::selectOne("SELECT greatest(coalesce((atribut->>'porsi_banjir')::float, 0), coalesce((atribut->>'porsi_genangan')::float, 0)) AS porsi FROM wilayah WHERE id = ?", [$id]);
         foreach (PersonaScoring::PERSONA as $p) {
             if (PersonaScoring::caraLama($p, $this->sub[$p])) {
                 $cocok[$p] = $this->skor->cocokWilayah($p, isset($terdekat[$p]) ? (float) $terdekat[$p]['meter'] : null, $w->kualitas_udara);
 
                 continue;
             }
-            $k = $this->kawasanSub($p, '(SELECT geom AS g FROM wilayah WHERE id = ?) a', [$id], $w->kualitas_udara, (float) ($banjirWilayah->porsi ?? 0));
+            $k = $this->kawasanSub($p, '(SELECT geom AS g FROM wilayah WHERE id = ?) a', [$id], $w->kualitas_udara);
             [$cocok[$p], $jumlah[$p], $terdekat[$p], $rincian[$p]] = [$k['cocok'], $k['jumlah'], $k['terdekat'], $k['rincian']];
         }
 
@@ -778,7 +772,7 @@ class InspectController extends Controller
 
                 continue;
             }
-            $k = $this->kawasanSub($p, $g, [$a->geojson], $utama->kualitas_udara, min(1, $rawan / $luas));
+            $k = $this->kawasanSub($p, $g, [$a->geojson], $utama->kualitas_udara);
             [$cocok[$p], $jumlah[$p], $terdekat[$p], $rincian[$p]] = [$k['cocok'], $k['jumlah'], $k['terdekat'], $k['rincian']];
         }
 

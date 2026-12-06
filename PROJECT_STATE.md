@@ -125,8 +125,8 @@ Commit `c143594`, `61a1ed3` (25 Okt), `2ed7280` (26 Okt), `69cae69` (31 Okt), `e
    `rdtr` dan `persil`. Perlu disetujui Farrel, Adzkia, Nur'Afia lalu dicatat di `docs/SISTEM.md` bagian 2.
 3. **`/api/layers/{id}`:** `bbox` yang salah format kini diabaikan diam-diam (dulu 422); galat SQL ditelan
    dan dibalas koleksi kosong. Menyulitkan debugging.
-4. **Deskripsi Zen tidak sama dengan perhitungan:** teks menyebut perpustakaan dan bebas banjir, perhitungan
-   memakai kualitas udara dan RTH. Terkait keputusan T-037 (banjir masuk kriteria Zen) yang belum diambil.
+4. ~~Deskripsi Zen tidak sama dengan perhitungan.~~ Selesai 6 Des 2026: PM memutuskan banjir tidak masuk skor Zen
+   (T-037). Deskripsi Zen kini menyebut taman, perpustakaan, dan udara bersih tanpa banjir.
 5. **`.gitignore` tersimpan dengan encoding campur (UTF-16)**. Aturan lama masih bekerja (`.env`, `vendor`,
    `node_modules` tetap diabaikan), tetapi dua baris baru (`data/geojson/...`) tidak terbaca.
 6. Komentar warna di kode tidak sesuai nilainya (mis. "Ungu Violet"/"Hijau Emerald" untuk biru `#0284c7`).
@@ -327,3 +327,15 @@ seeder). Variabel lingkungan di Render: `APP_KEY`, `APP_ENV=production`, `APP_DE
 `DB_CONNECTION=pgsql`, `DB_URL` (koneksi langsung Neon, tanpa pooler), `DB_SSLMODE=require`, `SESSION_DRIVER=file`,
 `CACHE_STORE=database`, `QUEUE_CONNECTION=sync`. Tanpa auto-deploy: setelah merge ke `main`, picu Manual Deploy di dashboard
 Render. Paket Free tidur setelah 15 menit tanpa trafik dan butuh sekitar 1 menit untuk bangun. Data persil belum diimpor.
+
+**Perapian 6 Des 2026** (branch `fitur/rapikan-persil-zen`, setelah hosting ulang). Keputusan:
+- **Banjir bukan kriteria Zen** (disetujui PM). Dicabut: subpreferensi "Bebas banjir" (UI dan `PersonaScoring::SUB`), penalti
+  dan kalimat di `InspectController::titikSub`, syarat area di `kawasanSub`, dan kaitannya di `SearchController`. Banjir tetap
+  tampil sebagai risiko: ringkasan Point Inspector, catatan "Perhatikan..." di kesimpulan Zen, layer Historis & Risiko, dan
+  kalimat pencarian eksplisit ("hindari banjir"). Penalti banjir ringan 20 di peringkat Top 3 berlaku untuk semua persona
+  dan tidak diubah. Kunci lama `zen.bebas_banjir` dari tautan lama diabaikan (tes baru di `PersonaScoringTest`).
+- **Persil tidak dipakai di web.** Layer sudah dihapus atas keputusan PM 29 Nov; kode seeder `LAYER_LUAR_REPO = ['persil']`
+  milik teman sengaja dibiarkan. Tidak ada impor persil ke Neon.
+- **SRS v1.8 (disetujui PM):** FR-04 rentang 2026–2045; B01, SW02, dan komponen reuse menyebut MapLibre GL JS + OpenFreeMap
+  (Leaflet cadangan).
+- Ditunda (kata Galih): foto hero resolusi tinggi dan tiga video demo (`public/videos/README.md`).

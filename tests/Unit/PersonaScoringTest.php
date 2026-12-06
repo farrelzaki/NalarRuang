@@ -70,12 +70,20 @@ class PersonaScoringTest extends TestCase
         $this->assertFalse(PersonaScoring::caraLama('family', PersonaScoring::SUB_BAWAAN['family']), 'Persona baru selalu dihitung dengan subpreferensi.');
     }
 
+    public function test_banjir_bukan_subpreferensi_zen(): void
+    {
+        // Keputusan PM 6 Des 2026: banjir hanya risiko, tidak ikut skor Zen. Kunci lama dari sesi/tautan lama diabaikan.
+        $this->assertArrayNotHasKey('bebas_banjir', PersonaScoring::SUB['zen']);
+        $sub = PersonaScoring::subTerpilih(['zen.bebas_banjir']);
+        $this->assertSame(PersonaScoring::SUB_BAWAAN['zen'], $sub['zen']);
+    }
+
     public function test_item_satu_grup_digabung_dan_item_khusus_tidak_jadi_jarak(): void
     {
         $grup = PersonaScoring::grupJarak('family', ['sd', 'masjid', 'gereja'], 'f.');
         $this->assertSame(['sd', 'ibadah'], array_keys($grup));
         $this->assertSame("((f.jenis = 'masjid') OR (f.jenis = 'gereja'))", $grup['ibadah']);
-        $this->assertSame(['taman'], array_keys(PersonaScoring::grupJarak('zen', ['taman', 'udara', 'bebas_banjir'])));
+        $this->assertSame(['taman'], array_keys(PersonaScoring::grupJarak('zen', ['taman', 'udara'])));
         $this->assertSame('tempat ibadah', PersonaScoring::labelGrup('family', 'ibadah', ['masjid', 'gereja']));
         $this->assertSame('masjid', PersonaScoring::labelGrup('family', 'ibadah', ['masjid']));
     }

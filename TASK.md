@@ -193,7 +193,7 @@ Checkpoint dan approval:
 | T-034 | Peta | Toggle per sub-fitur di layer Mobilitas (mis. hanya ruas ganjil-genap) | [x] 23 Okt (centang per baris legenda di semua layer berlegenda >1) |
 | T-035 | Peta | Lin KRL Rangkasbitung berhenti di Maja, harus sampai Rangkasbitung | [x] 23 Okt (+ stasiun Citeras, Rangkasbitung) |
 | T-036 | Peta | Lin MRT melewati Lebak Bulus | [x] 23 Okt (rel depo dipotong) |
-| T-037 | Peta | Historis & Risiko data asli; banjir masuk kriteria Zen | [ ] Banjir sudah InaRISK asli; kriteria Zen butuh keputusan (SRS) |
+| T-037 | Peta | Historis & Risiko data asli; banjir masuk kriteria Zen | [x] 6 Des (banjir InaRISK asli; keputusan PM: banjir tidak dihitung di skor Zen, hanya ditampilkan sebagai risiko) |
 | T-038 | Peta | Ekosistem: tambah RTH/taman (Zen), mal, perpustakaan | [x] 23 Okt (perpustakaan OSM; mal sudah ada; Zen tidak menghitung makam & lapangan golf) |
 | T-039 | Peta | Mesin Waktu: bercak ungu acak | [x] 23 Okt |
 | T-040 | Peta | Mesin Waktu 2030 hanya MRT & Tol Cikampek Selatan, garis putus-putus, tol merah | [x] 23 Okt (MRT 2029, tol 2030; warna MRT menunggu T-030) |

@@ -8,7 +8,7 @@ export const PERSONA: Record<Persona, { label: string; ikon: string; no: string;
     commuter: { label: 'Commuter', ikon: 'tram-front', no: '01', tag: ['Akses transit paling utama', 'Transit access comes first'], desc: ['Mengutamakan akses transit, seperti stasiun dan halte.', 'Prioritises transit access, such as stations and bus stops.'] },
     driver: { label: 'Driver', ikon: 'car', no: '02', tag: ['Dekat Gerbang Tol', 'Toll Gate Nearby'], desc: ['Mengutamakan jangkauan waktu tempuh (isochrone) menuju gerbang tol terdekat.', 'Prioritises travel-time reach (isochrone) to the nearest toll gates.'] },
     social_vibe: { label: 'Social & Vibe', ikon: 'coffee', no: '03', tag: ['Dekat seru-serunya kota', 'Close to the city buzz'], desc: ['Mengutamakan hiburan, kafe, dan restoran.', 'Prioritises entertainment, cafés, and restaurants.'] },
-    zen: { label: 'Zen', ikon: 'leaf', no: '04', tag: ['Tenang, hijau, bebas banjir', 'Quiet, green, flood-free'], desc: ['Mengutamakan akses ruang terbuka hijau, taman, perpustakaan, serta lokasi bebas dari risiko banjir.', 'Prioritises access to green open space, parks, libraries, and flood-free locations.'] },
+    zen: { label: 'Zen', ikon: 'leaf', no: '04', tag: ['Tenang dan hijau', 'Quiet and green'], desc: ['Mengutamakan akses ruang terbuka hijau, taman, perpustakaan, dan udara bersih.', 'Prioritises access to green open space, parks, libraries, and clean air.'] },
     family: { label: 'Family', ikon: 'house', no: '05', tag: ['Sekolah, ibadah, kebutuhan harian', 'Schools, worship, daily needs'], desc: ['Mengutamakan sekolah, tempat ibadah, pasar dan minimarket, serta taman bermain di dekat rumah.', 'Prioritises schools, places of worship, markets and convenience stores, and playgrounds near home.'] },
     wellness: { label: 'Wellness', ikon: 'accessibility', no: '06', tag: ['Sehat dan bugar', 'Healthy and active'], desc: ['Mengutamakan rumah sakit, puskesmas, apotek, sarana olahraga, dan trotoar yang ramah kursi roda.', 'Prioritises hospitals, clinics, pharmacies, sports facilities, and wheelchair-friendly sidewalks.'] },
     investor: { label: 'Investor', ikon: 'landmark', no: '07', tag: ['Zonasi dan proyek masa depan', 'Zoning and future projects'], desc: ['Mengutamakan zona RDTR yang cocok untuk hunian, KDB/KLB, dan kedekatan dengan proyek infrastruktur Mesin Waktu.', 'Prioritises residential RDTR zoning, building ratios (KDB/KLB), and proximity to Time Machine infrastructure projects.'] },
@@ -41,7 +41,6 @@ export const SUB_PERSONA: Record<Persona, { kunci: string; label: Dwi; grup?: Dw
     zen: [
         { kunci: 'taman', label: ['Taman/RTH', 'Parks/green space'] },
         { kunci: 'udara', label: ['Udara bersih', 'Clean air'] },
-        { kunci: 'bebas_banjir', label: ['Bebas banjir', 'Flood-free'] },
         { kunci: 'perpustakaan', label: ['Perpustakaan', 'Library'] },
     ],
     family: [
