@@ -29,6 +29,7 @@ COPY --from=aset /app/public/build ./public/build
 RUN composer dump-autoload --optimize --no-dev --no-scripts \
  && mkdir -p storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
  && chown -R www-data:www-data storage bootstrap/cache
+RUN printf "memory_limit=450M\n" > /usr/local/etc/php/conf.d/nalar.ini
 COPY docker/mulai.sh /usr/local/bin/mulai
 RUN chmod +x /usr/local/bin/mulai
 EXPOSE 10000
