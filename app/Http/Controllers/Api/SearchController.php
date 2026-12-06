@@ -97,7 +97,7 @@ class SearchController extends Controller
             $match = array_sum($kriteria) / count($kriteria) * 100;
             // Banjir: indeks bahaya InaRISK atau genangan nyata Januari 2020 (BNPB), mana yang lebih luas.
             $banjir = max((float) ($b->porsi_banjir ?? 0), (float) ($b->porsi_genangan ?? 0));
-            $hindari = $hasil['hindari_banjir'] || (in_array('zen', $persona, true) && in_array('bebas_banjir', $sub['zen'], true));
+            $hindari = $hasil['hindari_banjir']; // hanya bila diminta lewat kalimat pencarian; bukan bagian persona Zen
             $match -= $banjir * ($hindari ? 70 : 20);
             $disebut = in_array($b->id, $cocokNama, true);
             $peringkat[] = [

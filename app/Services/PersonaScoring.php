@@ -27,7 +27,7 @@ class PersonaScoring
      * Subpreferensi per persona: kunci => [grup, syarat SQL di fitur_peta, label kalimat].
      * Item dalam grup yang sama saling menggantikan (cukup salah satu terdekat, mis. moda transit atau tempat
      * ibadah); grup berbeda adalah kebutuhan terpisah yang dirata-rata. Syarat memakai {f} sebagai awalan alias
-     * tabel. Item tanpa syarat (null) dihitung khusus: udara, bebas_banjir, hindari_gg, zona, kdb_klb.
+     * tabel. Item tanpa syarat (null) dihitung khusus: udara, hindari_gg, zona, kdb_klb.
      */
     public const SUB = [
         'commuter' => [
@@ -52,7 +52,6 @@ class PersonaScoring
         'zen' => [
             'taman' => ['taman', "{f}jenis = 'rth' AND coalesce({f}atribut->>'kategori', '') NOT IN ('cemetery', 'golf_course') AND coalesce(({f}atribut->>'luas_m2')::float, 0) >= 1000", 'taman'],
             'udara' => [null, null, 'kualitas udara'],
-            'bebas_banjir' => [null, null, 'bebas banjir'],
             'perpustakaan' => ['perpustakaan', "{f}jenis = 'poi' AND {f}atribut->>'kategori' = 'Perpustakaan'", 'perpustakaan'],
         ],
         'family' => [

@@ -96,6 +96,7 @@ Persetujuan Dokumen (Sign-off)
 | **Raden Mas Galih Pradityo (SA)** | 21 November 2026 | Disetujui PM. Uji Lahan (FR-23) diselaraskan dengan implementasi (pola tata letak, zona yang dapat disunting, ringkasan KDB/KLB/KDH/parkir, pratinjau 3D, gerbang kendaraan dan pintu gedung; antarmuka UI07). Area jangkauan jalan (isochrone) pada Point Inspector dicatat di FR-08, FR-09, dan UI03. Istilah KDB, KLB, KDH, RDTR, dan isochrone ditambahkan ke glosarium. | 1.5 |
 | **Raden Mas Galih Pradityo (SA)** | 22 November 2026 | Diajukan ke PM untuk disetujui. Uji Lahan (FR-23) diperluas atas permintaan SA: batas ukuran lahan dengan pemberitahuan, panel layer zona (kunci, sembunyi, urutan, sub-layer), prioritas dan penyesuaian antar zona, target jumlah, area larangan bangun (manual dan otomatis dari area rawan banjir), pengaturan parkir (sudut, jarak, Max Run), batal/ulang, tampilan 3D langsung di peta dan layar penuh, unduh/impor desain (.glb, .nalarruang.json, GeoJSON), simpan dan bandingkan skema, serta laporan CSV/PDF. Antarmuka UI07 diperbarui. Biaya, pro forma, dan harga properti tetap di luar cakupan. Tambahan 23 November 2026: tipe rumah pribadi (satu rumah tinggal dengan carport, kolam renang, taman, halaman, pagar dan gerbang, serta perkiraan kamar), serta ruang tangga dan lift pada gedung kos/apartemen bertingkat yang posisinya dapat digeser pengguna. Tambahan 26 November 2026: unduh gambar CAD (.dxf). | 1.6 |
 | **Farrel Muhammad Zaki (Backend)** | 29 November 2026 | Disetujui PM dan tim. Layer Legalitas Lahan dihapus karena tidak ada sumber status hak tanah yang terbuka; tempatnya di enam layer Visual Explorer (FR-03) diisi Kualitas Udara (rata-rata tahunan PM2.5 per kelurahan dari satelit), yang sudah dipakai untuk skor Zen. ATR/BPN dikeluarkan dari daftar sumber data (B07, D01). | 1.7 |
+| **Raden Mas Galih Pradityo (SA)** | 6 Desember 2026 | Disetujui PM. Timeline slider Layer Mesin Waktu (FR-04) diperluas sampai 2045 dengan data jaringan JUTPI3 (ModaHub, CC BY-NC 4.0) dan titik stasiun rencana; teknologi peta (B01, SW02, bagian komponen reuse) diselaraskan: MapLibre GL JS + OpenFreeMap, Leaflet sebagai cadangan. Skor Zen tidak memasukkan banjir; banjir hanya ditampilkan sebagai risiko (sesuai 29 September 2026, perilaku diperjelas). | 1.8 |
 
 # **1\. Pendahuluan**
 
@@ -199,7 +200,7 @@ Produk NalarRuang memiliki fungsi utama sebagai berikut:
 | **FR-01** | Visual Explorer | Sistem harus menampilkan peta dasar (basemap) interaktif dengan navigasi pan dan zoom. | Tinggi |
 | **FR-02** | Visual Explorer | Sistem harus menyorot (highlight) atau meredupkan (dim) area pada peta secara real-time sesuai filter yang aktif. | Tinggi |
 | **FR-03** | Visual Explorer | Sistem harus menampilkan enam layer data spasial (Historis & Risiko, Ekosistem Mikro & Gaya Hidup, Inklusivitas, Mobilitas & Transit, Mesin Waktu, Kualitas Udara) yang dapat diaktifkan/dinonaktifkan secara independen. | Tinggi |
-| **FR-04** | Visual Explorer | Sistem harus menyediakan timeline slider pada Layer Mesin Waktu untuk menampilkan proyek infrastruktur berdasarkan tahun terpilih. | Sedang |
+| **FR-04** | Visual Explorer | Sistem harus menyediakan timeline slider pada Layer Mesin Waktu untuk menampilkan proyek infrastruktur berdasarkan tahun terpilih, dengan rentang 2026 sampai 2045 (horizon rencana jaringan transportasi JUTPI3). | Sedang |
 | **FR-05** | Requirement Search | Sistem harus menyediakan search bar Requirement Search yang menerima input berupa deskripsi kebutuhan gaya hidup dalam teks bebas (mis. 'Daerah mudah transum di Bogor Kota') atau nama wilayah/kecamatan target (mis. 'Kecamatan Cibubur'). | Tinggi |
 | **FR-06** | Requirement Search | Sistem harus menghitung dan menampilkan Top 3 rekomendasi lokasi menggunakan algoritma spatial intersection, masing-masing dengan nama kawasan, tipe kawasan, dan persentase kecocokan (match). | Tinggi |
 | **FR-07** | Requirement Search | Sistem harus menganimasikan perpindahan kamera peta (fly-to) menuju titik lokasi hasil rekomendasi. | Sedang |
@@ -242,7 +243,7 @@ Tabel berikut merangkum batasan teknis, desain, dan sumber daya yang perlu diper
 
 | ID | Kategori | Deskripsi |
 | :---: | ----- | ----- |
-| **B01** | Teknologi | Sistem dibangun menggunakan Laravel (backend), Inertia.js + React dengan Tailwind CSS dan pustaka peta Leaflet (frontend), dan PostgreSQL+PostGIS (basis data spasial). Pengolahan data spasial dilakukan di QGIS dengan sumber data Overpass API dan data sekunder publik lain. |
+| **B01** | Teknologi | Sistem dibangun menggunakan Laravel (backend), Inertia.js + React dengan Tailwind CSS dan pustaka peta MapLibre GL JS dengan basemap OpenFreeMap (frontend; Leaflet sebagai cadangan bila WebGL tidak tersedia), dan PostgreSQL+PostGIS (basis data spasial). Pengolahan data spasial dilakukan di QGIS dengan sumber data Overpass API dan data sekunder publik lain. |
 | **B02** | Bahasa | Bahasa utama antarmuka sistem adalah Bahasa Indonesia; pengguna dapat beralih ke Bahasa Inggris (lihat 6.2). |
 | **B03** | Desain | Antarmuka mengikuti desain UI final di Figma (WBS 1.2.1.3) dan `design-system.md`: Plus Jakarta Sans untuk seluruh teks, Fraunces untuk judul dan nama lokasi; bersifat responsif untuk perangkat desktop. |
 | **B04** | Infrastruktur | Sistem berjalan pada lingkungan staging berbasis domain/hosting tingkat gratis pada tahap awal (WBS 1.2.5); kapasitas produksi mengikuti kebutuhan demo akhir. |
@@ -305,7 +306,7 @@ NalarRuang berinteraksi dengan pengguna akhir dan sistem eksternal (basis data s
 | ID SW | Perangkat Lunak | Deskripsi |
 | :---: | ----- | ----- |
 | **SW01** | Basis Data Spasial | PostgreSQL dengan ekstensi PostGIS untuk menyimpan enam layer data spasial dan mendukung query spatial intersection. |
-| **SW02** | Kerangka Kerja Aplikasi | Laravel (backend/RESTful API) dan Inertia.js + React dengan Tailwind CSS serta pustaka peta Leaflet (frontend). |
+| **SW02** | Kerangka Kerja Aplikasi | Laravel (backend/RESTful API) dan Inertia.js + React dengan Tailwind CSS serta pustaka peta MapLibre GL JS dengan basemap OpenFreeMap (frontend; Leaflet sebagai cadangan bila WebGL tidak tersedia). |
 | **SW03** | Pipeline Data Spasial | QGIS dan Overpass API digunakan pada tahap pra-pemrosesan (offline) untuk akuisisi, pembersihan, dan ekspor data ke format GeoJSON sebelum diimpor ke PostGIS. |
 | **SW04** | Sistem Operasi Server | Kompatibel dengan sistem operasi server umum (Linux) pada lingkungan staging/produksi. |
 
@@ -356,7 +357,7 @@ Seorang pengguna membuka NalarRuang dan disambut oleh peta Jabodetabek. Ia menek
 
 * FR-03: Toggle enam layer data spasial.
 
-* FR-04: Timeline slider Layer Mesin Waktu.
+* FR-04: Timeline slider Layer Mesin Waktu (2026–2045).
 
 ## **Fitur Requirement Search**
 
@@ -725,7 +726,7 @@ Karena NalarRuang pada tahap MVP tidak mengumpulkan maupun menyimpan data pribad
 
 ## **6.4 Kebutuhan Reuse (Pemanfaatan Ulang)**
 
-NalarRuang memanfaatkan sejumlah komponen dan standar eksternal yang dapat digunakan ulang: pustaka peta interaktif Leaflet (open-source), pipeline pengolahan data QGIS dan Overpass API, serta metrik walkability/livability internasional (15-minute city, walkable city) sebagai acuan formula Persona Grading, alih-alih menyusun standar pengukuran baru.
+NalarRuang memanfaatkan sejumlah komponen dan standar eksternal yang dapat digunakan ulang: pustaka peta interaktif MapLibre GL JS dan Leaflet (keduanya open-source), pipeline pengolahan data QGIS dan Overpass API, serta metrik walkability/livability internasional (15-minute city, walkable city) sebagai acuan formula Persona Grading, alih-alih menyusun standar pengukuran baru.
 
 # **Lampiran A: Glosarium**
 
