@@ -3,6 +3,18 @@
  * alat Jelajah / Titik / Area, mode tampilan 2D / Miring / 3D (hanya MapLibre), dan zoom.
  * Saat alat aktif, satu baris petunjuk tampil di atas bilah; alat Area menambah Urungkan, Hapus, Selesai.
  * Alat Titik menampilkan pilihan jangkauan waktu tempuh (isochrone, T-056): moda dan menit; bentuknya dihitung server.
+ *
+ * Peran dalam sistem: komponen TAMPILAN murni ("controlled component"). Semua state (alat aktif, mode kamera,
+ * sudut poligon, jangkauan) dimiliki induknya, `Pages/Peta.tsx`, dan dikirim lewat props; bilah ini hanya
+ * memanggil callback `on...`. Tidak ada panggilan API di sini.
+ *
+ * Kaitan fitur:
+ *   - [FR-01] tombol zoom +/- (pan/zoom basemap).
+ *   - [FR-08] alat Titik -> Point Inspector + isochrone. [ALUR] pilihan moda/menit diteruskan ke Peta.tsx,
+ *     yang memanggil [API] GET /api/inspect (parameter mode & minutes) lewat lib/api.ts.
+ *   - [FR-23] alat Area (gambar poligon lahan, Urungkan/Hapus/Selesai) dan tombol "Lahan 3D" / "Warna unit".
+ *   - [CADANGAN] tombol 2D/Miring/3D hanya muncul bila peta MapLibre (WebGL) aktif; di Leaflet disembunyikan.
+ *   - `data-tur="alat"` adalah target langkah "Alat peta" pada tur Panduan.tsx.
  */
 import type { ModeKamera } from '@/Map/PetaExplorer';
 import { useBahasa } from '@/lib/bahasa';
@@ -10,8 +22,10 @@ import { ISOCHRONE_MINUTES, ISOCHRONE_MODES, type IsochroneMode } from '@/lib/na
 import { Ikon } from './Dasar';
 import type { Gaya3D } from '@/lib/ekstrusi3d';
 
+/** Cara klik peta ditafsirkan: 'jelajah' = hanya geser, 'titik' = nilai satu titik, 'area' = gambar poligon. */
 export type Alat = 'jelajah' | 'titik' | 'area';
 
+/** Props dari Peta.tsx. `jumlahSudut`, `teksLuas`, `memuatArea` = status poligon alat Area yang sedang digambar. */
 type Props = {
     alat: Alat;
     onAlat: (a: Alat) => void;
@@ -37,11 +51,14 @@ type Props = {
     jangkauan: { mode: IsochroneMode; menit: number; memuat: boolean; onMode: (m: IsochroneMode) => void; onMenit: (n: number) => void };
 };
 
+// Ikon per moda isochrone. Nilai moda (pedestrian/bicycle/auto) adalah nilai yang dikirim ke server.
 const IKON_MODA: Record<IsochroneMode, string> = { pedestrian: 'footprints', bicycle: 'bike', auto: 'car' };
 
+/** Bilah alat peta di tengah bawah. Lihat kepala berkas untuk peran tiap grup tombol. */
 export function BilahAlat(p: Props) {
     const { t } = useBahasa();
 
+    // Tabel tombol: [kunci, ikon, label, keterangan tooltip].
     const alat: [Alat, string, string, string][] = [
         ['jelajah', 'hand', t('Jelajah', 'Explore'), t('Geser dan lihat peta tanpa menilai lokasi', 'Pan and browse the map without rating')],
         ['titik', 'map-pin', t('Titik', 'Point'), t('Klik peta sekali untuk menilai titik dan wilayah yang terjangkau dalam waktu tempuh tertentu', 'Click the map once to rate a point and the area reachable within a set travel time')],
@@ -53,6 +70,8 @@ export function BilahAlat(p: Props) {
         ['3d', '3D', t('3D: gedung dan medan', '3D: buildings and terrain')],
     ];
 
+    // Baris petunjuk kontekstual di atas bilah. Untuk alat Area, teks mengikuti jumlah sudut:
+    // poligon sah butuh minimal 3 titik; batas luas 25 km² ditulis di petunjuk (validasinya bukan di sini).
     let petunjuk: string | null = null;
     if (p.alatTersedia) {
         if (p.alat === 'jelajah') petunjuk = t('Jelajah: geser dan perbesar peta. Pilih Titik atau Area untuk menilai lokasi.', 'Explore: pan and zoom. Choose Point or Area to rate a location.');
@@ -65,6 +84,8 @@ export function BilahAlat(p: Props) {
     const titikAktif = p.alatTersedia && p.alat === 'titik';
     const j = p.jangkauan;
 
+    // Susunan render: (1) petunjuk + pilihan jangkauan [FR-08] atau aksi poligon [FR-23];
+    // (2) baris grup tombol: alat, kamera 2D/Miring/3D, Lahan 3D, zoom & layar penuh.
     return (
         <div className="nr-bilah" role="toolbar" aria-label={t('Alat peta', 'Map tools')}>
             {petunjuk && (
@@ -100,6 +121,7 @@ export function BilahAlat(p: Props) {
                                 <Ikon name="trash-2" size={14} />
                                 {t('Hapus', 'Clear')}
                             </button>
+                            {/* [FR-23] Selesai baru aktif bila poligon punya >= 3 sudut dan tidak sedang memuat. */}
                             <button type="button" className="nr-bilah__selesai" onClick={p.onSelesai} disabled={p.jumlahSudut < 3 || p.memuatArea}>
                                 <Ikon name={p.memuatArea ? 'loader-circle' : 'check'} size={14} className={p.memuatArea ? 'nr-spin' : undefined} />
                                 {t('Selesai', 'Done')}
@@ -119,6 +141,7 @@ export function BilahAlat(p: Props) {
                         ))}
                     </div>
                 )}
+                {/* [CADANGAN] Mode kamera hanya untuk MapLibre; saat memakai Leaflet grup ini tidak dirender. */}
                 {p.kameraTersedia && (
                     <div className="nr-bilah__grup" role="radiogroup" aria-label={t('Mode tampilan peta', 'Map view mode')}>
                         {kamera.map(([k, label, judul]) => (
@@ -128,6 +151,7 @@ export function BilahAlat(p: Props) {
                         ))}
                     </div>
                 )}
+                {/* [FR-23] Hasil Uji Lahan 3D di peta; "Warna unit" mewarnai gedung per tipe unit. */}
                 {p.lahan3D && (
                     <div className="nr-bilah__grup">
                         <button
@@ -154,6 +178,7 @@ export function BilahAlat(p: Props) {
                         )}
                     </div>
                 )}
+                {/* [FR-01] Zoom: arah -1 = perkecil, 1 = perbesar; diteruskan ke peta oleh Peta.tsx. */}
                 <div className="nr-bilah__grup">
                     <button type="button" title={t('Perkecil peta', 'Zoom out')} aria-label={t('Perkecil peta', 'Zoom out')} onClick={() => p.onZoom(-1)}>
                         <Ikon name="minus" size={16} />

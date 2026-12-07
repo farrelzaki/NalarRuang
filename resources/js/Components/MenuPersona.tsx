@@ -1,4 +1,18 @@
-/** Drawer menu (8.14, FR-18–21) dan dialog persona onboarding (8.15, FR-13, FR-14). */
+/**
+ * Drawer menu (8.14, FR-18–21) dan dialog persona onboarding (8.15, FR-13, FR-14).
+ *
+ * Isi berkas:
+ *   - DrawerMenu    [FR-18] menu utama (dibuka tombol merek di peta) dengan tab Panduan, Legenda, Tentang.
+ *   - IsiLegenda    [FR-20] legenda simbol tiap kelompok layer.
+ *   - IsiTentang    [FR-21] tab Tentang: istilah, sumber data, atribusi, catatan.
+ *   - AtribusiPeta  [DATA] atribusi lisensi peta dasar & data.
+ *   - DialogPersona [FR-13] [FR-14] dialog awal sesi: pilih mode Newbie/Pro, persona, dan subpreferensi.
+ *
+ * Dipakai oleh Pages/Peta.tsx (DrawerMenu saat state `drawer` terisi; DialogPersona saat persona sesi belum ada).
+ * [FR-19] Mengubah persona kapan saja dilakukan lewat PanelProfilPersona (PanelKananPeta.tsx), bukan dari drawer.
+ * [BR-6] Komponen di sini tidak menyimpan persona; hasil pilihan diserahkan ke onMulai, lalu Peta.tsx
+ * menyimpannya ke sessionStorage lewat lib/nalar.ts.
+ */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Persona } from '@/types';
 import { PilihBahasa, useBahasa, type Dwi } from '@/lib/bahasa';
@@ -8,9 +22,12 @@ import type { ModePengguna } from './TipsPemula';
 import { Ikon, SimbolPeta, Wordmark } from './Dasar';
 import { DAFTAR_PAKET, type PaketPanduan } from './Panduan';
 
+// ===== [BAGIAN] Drawer menu utama [FR-18] =====
+
 /** Tab Persona diganti Panduan (evaluasi 29 Nov 2026): persona tetap bisa diubah lewat tombol Persona di peta. */
 export type TabMenu = 'panduan' | 'legenda' | 'tentang';
 
+/** Props DrawerMenu (semua dikendalikan Pages/Peta.tsx); lihat docblock DrawerMenu. */
 type DrawerProps = {
     mode: ModePengguna | null;
     onMode: (m: ModePengguna) => void;
@@ -20,9 +37,16 @@ type DrawerProps = {
     onPanduan: (paket: PaketPanduan) => void;
 };
 
+/**
+ * [FR-18] Drawer menu utama.
+ * Props: tab/onTab (tab aktif, dikendalikan induk), mode/onMode ([MODE-PEMULA] ganti Newbie/Pro),
+ * onPanduan (mulai tur panduan paket tertentu), onTutup (tutup drawer).
+ * Efek samping: fokus ke tombol tutup saat dibuka (aksesibilitas) dan tombol Escape menutup drawer.
+ */
 export function DrawerMenu({ tab, onTab, onTutup, onPanduan, mode, onMode }: DrawerProps) {
     const { t } = useBahasa();
     const tutupRef = useRef<HTMLButtonElement>(null);
+    // Pasang pendengar Escape selama drawer terbuka; dilepas lagi saat drawer ditutup (cleanup).
     useEffect(() => {
         tutupRef.current?.focus();
         const esc = (e: KeyboardEvent) => e.key === 'Escape' && onTutup();
@@ -30,6 +54,8 @@ export function DrawerMenu({ tab, onTab, onTutup, onPanduan, mode, onMode }: Dra
         return () => window.removeEventListener('keydown', esc);
     }, [onTutup]);
 
+    // Daftar tab: [kunci, label terjemahan, nama ikon].
+    // Catatan tab Panduan (JSX di bawah): bila mode belum pernah dipilih (null), tombol 'pro' tampil aktif.
     const tabs: [TabMenu, string, string][] = [
         ['panduan', t('Panduan', 'Guide'), 'book-open'],
         ['legenda', t('Legenda', 'Legend'), 'map'],
@@ -55,6 +81,7 @@ export function DrawerMenu({ tab, onTab, onTutup, onPanduan, mode, onMode }: Dra
                 ))}
             </div>
             <div className="nr-drawer__body" role="tabpanel">
+                {/* Tab Panduan: pilihan mode Newbie/Pro [MODE-PEMULA] + daftar paket tur (DAFTAR_PAKET dari Panduan.tsx) */}
                 {tab === 'panduan' && (
                     <>
                         <h3 className="nr-drawer__heading">{t('Pilih Panduan', 'Choose a Guide')}</h3>
@@ -88,6 +115,13 @@ export function DrawerMenu({ tab, onTab, onTutup, onPanduan, mode, onMode }: Dra
     );
 }
 
+// ===== [BAGIAN] Isi tab Legenda [FR-20] dan Tentang [FR-21] =====
+
+/**
+ * [FR-20] Legenda peta per kelompok layer.
+ * Tiap baris: [judul Dwi, daftar Simbol yang digambar SimbolPeta, keterangan Dwi | null].
+ * Keterangan null (Mobilitas & Transit) diganti teks khusus berisi warna jalur MRT/KRL/LRT di JSX bawah.
+ */
 function IsiLegenda() {
     const { t } = useBahasa();
     const baris: [Dwi, Simbol[], Dwi | null][] = [
@@ -128,6 +162,7 @@ function IsiLegenda() {
     );
 }
 
+/** Satu entri glosarium di tab Tentang (judul + penjelasan). */
 function Istilah({ judul, children }: { judul: string; children: ReactNode }) {
     return (
         <div className="nr-term">
@@ -137,6 +172,10 @@ function Istilah({ judul, children }: { judul: string; children: ReactNode }) {
     );
 }
 
+/**
+ * [FR-21] Tab Tentang: deskripsi platform, glosarium istilah (Isochrone, Point Inspector, Commute Simulator,
+ * Persona Grading), [DATA] daftar sumber data (SUMBER di lib/nalar.ts), atribusi lisensi, dan catatan keterbatasan.
+ */
 function IsiTentang() {
     const { t } = useBahasa();
     return (
@@ -166,7 +205,11 @@ function IsiTentang() {
     );
 }
 
-/** Atribusi yang diwajibkan lisensi; dipindah dari pojok peta ke menu (keputusan tim 29 Nov 2026). */
+/**
+ * [DATA] Atribusi yang diwajibkan lisensi; dipindah dari pojok peta ke menu (keputusan tim 29 Nov 2026).
+ * Lisensi: OpenStreetMap/Commute Data (ODbL), SatPM ACAG (CC BY 4.0), JUTPI3 via ModaHub (CC BY-NC 4.0).
+ * Tautan dibuka di tab baru dengan rel="noopener noreferrer" (aman dari akses window.opener).
+ */
 function AtribusiPeta() {
     const { t } = useBahasa();
     const tautan = (href: string, teks: string) => (
@@ -185,15 +228,29 @@ function AtribusiPeta() {
     );
 }
 
+// ===== [BAGIAN] Dialog persona awal sesi [FR-13] [FR-14] =====
+
+/**
+ * [FR-13] [FR-14] Dialog pilih persona di awal sesi (onboarding).
+ * Props:
+ *   - awal / subAwal / modeAwal : nilai awal dari state Peta.tsx (persona/sub/mode sesi). Dialog hanya dibuka
+ *     Peta.tsx bila sesi belum punya persona, jadi `awal` praktis kosong.
+ *   - onMulai(persona, sub, mode) : dipanggil tombol "Mulai Jelajah" bila minimal satu persona dicentang.
+ * Semua pilihan ditahan di state lokal dulu; baru diserahkan ke induk saat "Mulai Jelajah".
+ * [BR-6] Induk (Pages/Peta.tsx) yang menyimpannya ke sessionStorage, tidak ada yang dikirim untuk disimpan server.
+ */
 export function DialogPersona({ awal, subAwal, modeAwal, onMulai }: { awal: Persona[]; subAwal: SubPilihan; modeAwal: ModePengguna | null; onMulai: (p: Persona[], sub: SubPilihan, mode: ModePengguna) => void }) {
     const { t } = useBahasa();
     const [terpilih, setTerpilih] = useState<Persona[]>(awal);
     const [peringatan, setPeringatan] = useState(false);
     const [sub, setSub] = useState<SubPilihan>(subAwal);
+    // [MODE-PEMULA] Bawaan Newbie bila pengguna belum pernah memilih mode.
     const [mode, setMode] = useState<ModePengguna>(modeAwal ?? 'newbie');
     const kartuPertama = useRef<HTMLButtonElement>(null);
+    // Aksesibilitas: fokus langsung ke kartu persona pertama saat dialog muncul.
     useEffect(() => kartuPertama.current?.focus(), []);
 
+    // Centang/hapus centang persona; peringatan "pilih minimal satu" disembunyikan lagi.
     const balik = (p: Persona) => {
         setPeringatan(false);
         setTerpilih((t) => (t.includes(p) ? t.filter((x) => x !== p) : [...t, p]));
@@ -244,6 +301,7 @@ export function DialogPersona({ awal, subAwal, modeAwal, onMulai }: { awal: Pers
                         );
                     })}
                 </div>
+                {/* [SUBPREF] Rincian opsional hanya untuk persona yang sedang dicentang (PilihSub per persona) */}
                 {terpilih.length > 0 && (
                     <div className="nr-dialog__sub">
                         <span className="nr-dialog__subjudul">{t('Atur rincian (opsional)', 'Fine-tune (optional)')}</span>
@@ -258,6 +316,7 @@ export function DialogPersona({ awal, subAwal, modeAwal, onMulai }: { awal: Pers
                             {t('Pilih minimal satu persona dulu, ya.', 'Please choose at least one persona first.')}
                         </p>
                     )}
+                    {/* [FR-13] Validasi minimal satu persona: kosong -> tampilkan peringatan; ada -> onMulai (induk simpan ke sesi, [BR-6]) */}
                     <button
                         type="button"
                         className="nr-dialog__go"

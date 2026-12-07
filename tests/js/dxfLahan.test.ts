@@ -1,4 +1,7 @@
 // Tes logika murni ekspor DXF Uji Lahan. Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/dxfLahan.ts (dipakai Pages/Peta.tsx): ekspor hasil Uji Lahan ke DXF R12
+// untuk CAD. [RUMUS] Koordinat diproyeksikan ke UTM zona 48S (meter) lewat keUtm48s; layer DXF per jenis isi.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bangunDxf, keUtm48s, layerIsi } from '../../resources/js/lib/dxfLahan.ts';
@@ -34,6 +37,7 @@ function poliline(dxf: string): { layer: string; titik: [number, number][] }[] {
     return keluar;
 }
 
+// [RUMUS] Skenario: titik di meridian 105 derajat. Harapan: easting 500.000 m, northing + utara palsu 10.000.000 m.
 test('UTM 48S: meridian tengah 105° = timur 500.000 m; lintang selatan diberi utara palsu 10.000.000 m', () => {
     const [x, y] = keUtm48s(105, 0);
     assert.ok(Math.abs(x - 500000) < 1e-6);
@@ -46,6 +50,7 @@ test('UTM 48S: meridian tengah 105° = timur 500.000 m; lintang selatan diberi u
     assert.ok(Math.abs(x3 - 699163.3906) < 0.001 && Math.abs(y3 - 9314348.9616) < 0.001, `${x3}, ${y3}`);
 });
 
+// [RUMUS] Skenario: selisih 0,001 derajat bujur di lat -6,2. Harapan: +-110,7 m setelah proyeksi.
 test('UTM 48S: jarak 0,001° bujur di lintang -6,2 sekitar 110,7 m (faktor skala dekat Jakarta)', () => {
     const [ax, ay] = keUtm48s(106.8, -6.2);
     const [bx, by] = keUtm48s(106.801, -6.2);
@@ -54,6 +59,7 @@ test('UTM 48S: jarak 0,001° bujur di lintang -6,2 sekitar 110,7 m (faktor skala
     assert.ok(ax > 690000 && ax < 710000, 'Jakarta sekitar timur 700 km');
 });
 
+// Skenario: layerIsi untuk berbagai jenis fitur. Harapan: nama layer DXF per tipe unit/fungsi inti/jenis.
 test('layer: unit per tipe, kamar kos, inti per fungsi, sisanya per jenis', () => {
     assert.equal(layerIsi({ jenis: 'unit', tipe: 'studio' }), 'NR_UNIT_STUDIO');
     assert.equal(layerIsi({ jenis: 'unit', tipe: '2br' }), 'NR_UNIT_2BR');
@@ -63,6 +69,7 @@ test('layer: unit per tipe, kamar kos, inti per fungsi, sisanya per jenis', () =
     assert.equal(layerIsi({ jenis: 'slot' }), 'NR_SLOT');
 });
 
+// Skenario: bangunDxf hasil lengkap. Harapan: bagian DXF lengkap, poligon tertutup, luas sesuai, ASCII; tanpa lahan null.
 test('DXF R12: bagian lengkap, layer terdaftar, poligon tertutup, luas lahan sesuai, teks ASCII; tanpa lahan = null', () => {
     const lahan = kotak(106.8, -6.2, 0.001);
     const hasil = {

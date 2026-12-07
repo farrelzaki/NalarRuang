@@ -1,4 +1,7 @@
 // Tes logika murni skema Uji Lahan (simpan dan bandingkan). Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/skemaLahan.ts (dipakai Components/PanelLahan.tsx, Pages/Peta.tsx):
+// menyimpan beberapa skema desain Uji Lahan (maks SKEMA_MAKS) dan membandingkan angkanya (jumlah, lantai, parkir, pelanggaran).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bandingkan, buatSkema, namaBerikut, SKEMA_MAKS } from '../../resources/js/lib/skemaLahan.ts';
@@ -16,6 +19,7 @@ const hasil = (o: { jumlah?: number; satuan?: string; lantai?: number; pelanggar
 const skema = (id: string, nama: string, h: ReturnType<typeof hasil>) => buatSkema(snap(), h, nama, id, 1000)!;
 const baris = (b: ReturnType<typeof bandingkan>, kunci: string) => b.find((x) => x.kunci === kunci)!;
 
+// Harapan: buatSkema menyimpan desain + angka; null bila belum ada lahan, hasil, atau hasil tipe lain.
 test('buatSkema: menyimpan desain dan angka; null bila belum ada lahan, hasil, atau hasilnya tipe lain', () => {
     const s = buatSkema(snap(), hasil(), '  Menara Utara  ', 'a', 5)!;
     assert.equal(s.nama, 'Menara Utara');
@@ -31,6 +35,7 @@ test('buatSkema: menyimpan desain dan angka; null bila belum ada lahan, hasil, a
     assert.ok(SKEMA_MAKS >= 2);
 });
 
+// Harapan: nama skema berikut memakai nomor terkecil yang belum dipakai.
 test('namaBerikut: nomor terkecil yang belum dipakai', () => {
     const d = [skema('1', 'Skema 1', hasil()), skema('2', 'Skema 3', hasil())];
     assert.equal(namaBerikut([]), 'Skema 1');
@@ -38,6 +43,7 @@ test('namaBerikut: nomor terkecil yang belum dipakai', () => {
     assert.equal(namaBerikut([skema('1', 'Skema 2', hasil())]), 'Skema 1');
 });
 
+// Harapan: nilai terbaik per baris ditandai; nilai kembar sama-sama ditandai.
 test('bandingkan: yang terbaik ditandai, kembar sama-sama ditandai', () => {
     const b = bandingkan([skema('a', 'A', hasil({ jumlah: 100 })), skema('b', 'B', hasil({ jumlah: 140 })), skema('c', 'C', hasil({ jumlah: 140 }))]);
     assert.deepEqual(baris(b, 'jumlah').nilai, [100, 140, 140]);
@@ -48,6 +54,7 @@ test('bandingkan: yang terbaik ditandai, kembar sama-sama ditandai', () => {
     assert.deepEqual(baris(bandingkan([skema('a', 'A', hasil({ lantai: 5 })), skema('b', 'B', hasil({ lantai: 9 }))]), 'lantai').terbaik, [false, false]);
 });
 
+// Harapan: pelanggaran lebih sedikit dianggap lebih baik; baris yang melanggar ditandai.
 test('bandingkan: pelanggaran lebih sedikit lebih baik dan baris yang melanggar ditandai', () => {
     const b = bandingkan([skema('a', 'A', hasil({ pelanggaran: ['kdb', 'parkir'] })), skema('b', 'B', hasil({ pelanggaran: [] }))]);
     assert.deepEqual(baris(b, 'pelanggaran').nilai, [2, 0]);
@@ -57,6 +64,7 @@ test('bandingkan: pelanggaran lebih sedikit lebih baik dan baris yang melanggar 
     assert.deepEqual(baris(b, 'klb').melanggar, [false, false]);
 });
 
+// Harapan: jumlah beda satuan tidak dibandingkan; parkir null dilewati.
 test('bandingkan: jumlah tidak dibandingkan antar satuan berbeda; parkir null dilewati', () => {
     const b = bandingkan([skema('a', 'A', hasil({ jumlah: 50, satuan: 'rumah', tipe: 'apartemen' })), skema('b', 'B', hasil({ jumlah: 300, satuan: 'kamar', parkir: null }))]);
     assert.deepEqual(baris(b, 'jumlah').terbaik, [false, false]);

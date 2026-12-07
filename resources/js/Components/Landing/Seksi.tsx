@@ -1,10 +1,37 @@
 /** Komponen landing (design-system.md bagian 10), di-porting dari design system NalarRuang. */
+/*
+ * [FR-22] Kumpulan seksi landing page. Satu-satunya pemakai: Pages/Landing.tsx (rute "/").
+ * Murni tampilan: tidak memanggil API, tidak membaca/menyimpan persona, tidak menyentuh peta.
+ * Semua tautan "Buka Peta" memakai <Link href="/peta"> Inertia (pindah halaman tanpa muat ulang penuh).
+ * Teks dwibahasa lewat t('Indonesia', 'English') dari lib/bahasa.
+ *
+ * Animasi: atribut `data-gerak="..."` (garis, odometer, kipas, tiles, logos, faq, cetak, sinema) adalah
+ * pemicu koreografi di resources/css/gerak.css; kelas `is-terlihat` dipasang oleh useScrollReveal (lib/gerak.ts)
+ * yang dipanggil Landing.tsx. Variabel CSS `--urut`, `--durasi`, `--k` dikirim lewat `style`.
+ *
+ * Daftar isi (urutan tampil di halaman, cari dengan Find):
+ *   - foto()            : helper gaya latar foto (cover).
+ *   - LatarHero / FOTO_HERO : foto Bundaran HI + animasi jejak lampu mobil (SVG).
+ *   - HeroLanding       : header (MENU, logo, pilih bahasa, Menuju Peta), judul, tombol, marquee fitur.
+ *   - JudulSeksi        : judul seksi tiga varian (bawaan, 'kiri', 'kurung').
+ *   - KolomFitur        : tiga kolom Spasial / Persona / Rekomendasi (#visi).
+ *   - VisiKami, MisiKami: visi dan tiga misi.
+ *   - KartuFotoPersona  : kartu persona tersusun kipas (#persona).
+ *   - KartuFitur        : kartu fitur gambar -> video demo saat disorot (#fitur).
+ *   - TileLayer, KolomLayer : kolom foto enam layer yang bergulir [FR-03] (#layer).
+ *   - StripSumberData   : baris berjalan logo sumber data terbuka [DATA].
+ *   - KartuLangkah      : empat langkah cara kerja (#cara-kerja).
+ *   - CobaSekarang      : kartu ajakan (#coba).
+ *   - AccordionFAQ      : tanya-jawab yang bisa dibuka-tutup (#faq).
+ *   - BandCTA           : ajakan penutup + footer.
+ */
 import { Link } from '@inertiajs/react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PilihBahasa, useBahasa } from '@/lib/bahasa';
 import { cx, SUMBER } from '@/lib/nalar';
 import { Ikon } from '../Dasar';
 
+/** Gaya CSS latar foto: gambar menutupi kotak (cover); `posisi` = titik fokus, mis. 'center 80%'. */
 const foto = (src: string, posisi = 'center'): CSSProperties => ({ backgroundImage: `url(${src})`, backgroundSize: 'cover', backgroundPosition: posisi });
 
 /**
@@ -27,6 +54,7 @@ const FOTO_HERO = {
     ],
 } as const;
 
+/** Latar hero: foto + lapisan gelap + jejak lampu (dekorasi, aria-hidden). Animasinya murni CSS. */
 function LatarHero() {
     const { src, lebar, tinggi, jalur } = FOTO_HERO;
     return (
@@ -62,6 +90,10 @@ function LatarHero() {
     );
 }
 
+/**
+ * Hero bagian paling atas landing. `onMenu` = membuka menu layar penuh (state `menu` di Landing.tsx).
+ * Berisi pemilih bahasa (PilihBahasa) dan dua tautan ke /peta.
+ */
 export function HeroLanding({ onMenu }: { onMenu: () => void }) {
     const { t } = useBahasa();
     return (
@@ -103,6 +135,7 @@ export function HeroLanding({ onMenu }: { onMenu: () => void }) {
                     </div>
                 </div>
             </div>
+            {/* Marquee nama fitur: isi digandakan ([0, 1]) agar putaran CSS tampak tanpa sambungan. */}
             <div className="ed-marquee" aria-hidden="true">
                 <div className="ed-marquee__jalur">
                     {[0, 1].map((ulang) =>
@@ -119,6 +152,10 @@ export function HeroLanding({ onMenu }: { onMenu: () => void }) {
     );
 }
 
+/**
+ * Judul seksi. `varian`: tanpa nilai = besar di tengah dengan `intro` (dipakai #visi);
+ * 'kiri' = eyebrow + judul rata kiri (#fitur); 'kurung' = eyebrow bergaya [ ... ] di tengah (#cara-kerja).
+ */
 export function JudulSeksi({ varian, intro, eyebrow, judul }: { varian?: 'kiri' | 'kurung'; intro?: string; eyebrow?: string; judul: ReactNode }) {
     if (varian === 'kiri')
         return (
@@ -148,6 +185,7 @@ export function JudulSeksi({ varian, intro, eyebrow, judul }: { varian?: 'kiri' 
     );
 }
 
+/** Kolom teks berjajar (judul + paragraf). `--urut` = urutan untuk jeda animasi tiap kolom. */
 export function KolomFitur({ kolom }: { kolom: { judul: string; teks: string }[] }) {
     return (
         <div className="ed-cols" data-gerak="garis">
@@ -165,6 +203,7 @@ export function KolomFitur({ kolom }: { kolom: { judul: string; teks: string }[]
     );
 }
 
+/** Seksi visi: teks visi + foto bersisi kilat (animasi 'cetak'). */
 export function VisiKami() {
     const { t } = useBahasa();
     return (
@@ -188,6 +227,7 @@ export function VisiKami() {
     );
 }
 
+/** Seksi misi: tiga butir misi bernomor 01-03. */
 export function MisiKami() {
     const { t } = useBahasa();
     const misi = [
@@ -210,6 +250,7 @@ export function MisiKami() {
             <div className="ed-mission__cols" data-gerak="odometer">
                 {misi.map((t, i) => (
                     <div key={i} className="ed-mission__col" style={{ '--urut': i } as CSSProperties}>
+                        {/* Nomor misi beranimasi odometer: kolom angka 0-9 digulung CSS sampai `--angka`. */}
                         <span className="ed-mission__num" aria-label={`0${i + 1}`}>
                             0
                             <span className="ed-odo" aria-hidden="true">
@@ -258,11 +299,13 @@ export function KartuFitur({ judul, desc, gambar, video }: { judul: string; desc
     const [main, setMain] = useState(false);
     const [gagal, setGagal] = useState(false);
 
+    // Putar video demo. play() bisa ditolak peramban (kebijakan autoplay) -> galat diabaikan, gambar tetap tampil.
     const putar = () => {
         const v = vid.current;
         if (!v || gagal) return;
         v.play().catch(() => undefined);
     };
+    // Hentikan video dan kembalikan ke detik 0 agar sorotan berikutnya mulai dari awal.
     const henti = () => {
         const v = vid.current;
         setMain(false);
@@ -275,6 +318,8 @@ export function KartuFitur({ judul, desc, gambar, video }: { judul: string; desc
         }
     };
 
+    // Layar sentuh (hover: none) tidak punya hover: video diputar bila lebih dari 60% kartu terlihat di layar,
+    // dan dihentikan lagi saat kurang dari itu (IntersectionObserver, ambang 0 dan 0.6).
     useEffect(() => {
         const el = kartu.current;
         if (!el || !video || typeof IntersectionObserver === 'undefined' || !window.matchMedia?.('(hover: none)').matches) return;
@@ -288,6 +333,7 @@ export function KartuFitur({ judul, desc, gambar, video }: { judul: string; desc
         <article ref={kartu} className={cx('ed-feature', main && 'is-main')} onMouseEnter={putar} onMouseLeave={henti} onFocus={putar} onBlur={henti}>
             <div className="ed-feature__frame">
                 <div className="ed-feature__img" style={{ ...foto(gambar), filter: 'grayscale(0.35)' }} role="img" aria-label={t(`Cuplikan peta ${judul}`, `${judul} map preview`)} />
+                {/* [CADANGAN] Video belum ada / gagal dimuat (onError) -> `gagal` = true, video dibuang, kartu kembali ke gambar statis. */}
                 {video && !gagal && (
                     <video
                         ref={vid}
@@ -328,6 +374,7 @@ export function TileLayer({ judul, lapis, src, tinggi = 236, posisi }: Tile) {
     );
 }
 
+/** Satu tile foto layer. `tinggi` dalam piksel; `posisi` = titik fokus foto. */
 type Tile = { judul: string; lapis?: string; src: string; tinggi?: number; posisi?: string };
 
 /**
@@ -362,6 +409,10 @@ const BARIS_SUMBER = [
     ['Pantau Banjir Jakarta', 'GTFS TransJakarta', 'Opentransum', 'JUTPI3 2045 via ModaHub (CC BY-NC 4.0)'],
 ];
 
+/**
+ * [DATA] Strip sumber data terbuka. Daftar nama + logo diambil dari `SUMBER` di lib/nalar.
+ * Nama di BARIS_SUMBER harus sama persis dengan `SUMBER[].nama`; nama yang tidak cocok dilewati diam-diam.
+ */
 export function StripSumberData() {
     const { t } = useBahasa();
     return (
@@ -377,6 +428,7 @@ export function StripSumberData() {
             </ul>
             <div className="ed-logos ed-logos--jalan" aria-hidden="true" data-gerak="logos">
                 {BARIS_SUMBER.map((nama, baris) => {
+                    // Cocokkan nama di baris ini dengan entri SUMBER; buang yang tidak ditemukan.
                     const isi = nama.map((n) => SUMBER.find((s) => s.nama === n)).filter((s): s is (typeof SUMBER)[number] => !!s);
                     return (
                         <div key={baris} className={cx('ed-logos__baris', baris === 1 && 'ed-logos__baris--balik')} style={{ '--urut': baris, '--durasi': `${34 + baris * 5}s` } as CSSProperties}>
@@ -384,6 +436,7 @@ export function StripSumberData() {
                                 {[0, 1].map((salinan) =>
                                     isi.map((s) => (
                                         <span key={`${salinan}-${s.nama}`} className="ed-logos__item">
+                                            {/* Sumber tanpa logo memakai ikon 'database' sebagai pengganti. */}
                                             {s.logo ? <img className="ed-logos__img" src={s.logo} alt="" /> : <Ikon name="database" size={20} />}
                                             {s.nama}
                                         </span>
@@ -423,6 +476,7 @@ export function KartuLangkah({ langkah }: { langkah: { no: string; judul: string
     );
 }
 
+/** Kartu ajakan "Coba Sekarang" (#coba) dengan tombol ke /peta. */
 export function CobaSekarang() {
     const { t } = useBahasa();
     return (
@@ -446,6 +500,10 @@ export function CobaSekarang() {
     );
 }
 
+/**
+ * Akordeon FAQ: hanya satu butir terbuka; butir pertama terbuka di awal (`buka` = 0, -1 = semua tertutup).
+ * Jawaban `a` dipecah menjadi paragraf pada setiap baris kosong ("\n\n", lihat split di bawah).
+ */
 export function AccordionFAQ({ butir }: { butir: { q: string; a: string }[] }) {
     const [buka, setBuka] = useState(0);
     return (
@@ -473,6 +531,7 @@ export function AccordionFAQ({ butir }: { butir: { q: string; a: string }[] }) {
     );
 }
 
+/** Ajakan penutup + footer. Kontak dan media sosial masih "Coming Soon". Ada catatan bahwa skor = estimasi data sekunder. */
 export function BandCTA() {
     const { t } = useBahasa();
     return (

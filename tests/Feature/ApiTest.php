@@ -10,6 +10,11 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
+ * [FR-12] Tes Feature kontrak RESTful API inti lewat HTTP + PostGIS (database uji `nalarruang_test`).
+ * Menguji controller: LayerController ([FR-03], [FR-04]), SearchController ([FR-05], [FR-06]),
+ * InspectController ([FR-08], [FR-09], [FR-17]), LokasiController (saran lokasi), CommuteController ([FR-10], [FR-11]).
+ * [API] GET /api/layers, /api/layers/{layer_id}, /api/search, /api/inspect, /api/lokasi, /api/commute.
+ *
  * Bentuk respons endpoint (docs/SISTEM.md bagian 2) di atas data uji kecil di sekitar Jakarta.
  * Layanan luar (Valhalla, OSRM, Commute Data API) disimulasikan dengan Http::fake.
  */
@@ -17,6 +22,10 @@ class ApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * [DATA] Data uji: 4 kelurahan kotak berjajar, titik stasiun/tol/POI/halte, RTH, poligon banjir tinggi,
+     * dan garis KRL; lalu hitungMetrikWilayah() mengisi metrik jarak per wilayah yang dipakai pencarian.
+     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -55,6 +64,7 @@ class ApiTest extends TestCase
         DemoPetaSeeder::hitungMetrikWilayah();
     }
 
+    /** [API] GET /api/layers: 7 layer; /api/layers/{id} mengembalikan GeoJSON; layer tak dikenal/legalitas/persil -> 404. */
     public function test_daftar_layer_dan_data_layer(): void
     {
         $this->getJson('/api/layers')->assertOk()->assertJsonCount(7)->assertJsonStructure([['layer_id', 'nama', 'warna']]);
@@ -70,6 +80,7 @@ class ApiTest extends TestCase
         $this->getJson('/api/layers/persil')->assertNotFound();
     }
 
+    /** [FR-06] Pencarian selalu tepat 3 hasil; kelurahan berisi stasiun teratas untuk Commuter. */
     public function test_search_selalu_tepat_tiga(): void
     {
         $r = $this->getJson('/api/search?q=dekat%20stasiun&persona[]=commuter')->assertOk();
@@ -79,6 +90,7 @@ class ApiTest extends TestCase
         $this->assertSame('Kebon Uji', $r->json('hasil.0.nama'), 'Kelurahan dengan stasiun di tengahnya harus teratas untuk Commuter.');
     }
 
+    /** [FR-05] Bila kueri menyebut nama kelurahan, kelurahan itu jadi hasil pertama. */
     public function test_search_nama_kelurahan_didahulukan(): void
     {
         $this->getJson('/api/search?q=Kelurahan%20Kali%20Uji&persona[]=commuter')
@@ -87,6 +99,7 @@ class ApiTest extends TestCase
             ->assertJsonPath('hasil.0.nama', 'Kali Uji');
     }
 
+    /** [FR-08] Inspect titik: bintang per persona + ringkasan layer ('Toll Gate' jadi 'Gerbang Tol'); inspect wilayah: centang match. */
     public function test_inspect_titik_dan_wilayah(): void
     {
         $r = $this->getJson('/api/inspect?lat=-6.2049&lng=106.8049&persona[]=commuter&persona[]=driver')->assertOk();
@@ -104,6 +117,7 @@ class ApiTest extends TestCase
             ->assertJsonStructure(['match' => ['commuter', 'driver', 'social_vibe', 'zen'], 'geometri']);
     }
 
+    /** Inspect area gambar: kelurahan tercakup, match, jumlah fasilitas, terdekat, luas +-440.000 m2. */
     public function test_inspect_area_gambar(): void
     {
         // Kotak +-660 m di dalam Kebon Uji, berisi Stasiun A dan Kopi Uji.
@@ -122,6 +136,7 @@ class ApiTest extends TestCase
         $this->assertEqualsWithDelta(440_000, $r->json('luas_m2'), 30_000);
     }
 
+    /** Area tidak layak (kurang titik, > 25 km2, sebagian besar di luar Jabodetabek, di luar kotak) -> 422 dengan pesan. */
     public function test_inspect_area_ditolak_bila_tidak_layak(): void
     {
         $this->getJson('/api/inspect?area=106.802,-6.208;106.808,-6.208')->assertStatus(422);
@@ -132,6 +147,7 @@ class ApiTest extends TestCase
         $this->getJson('/api/inspect?area=100,-6;100.1,-6;100.1,-6.1')->assertStatus(422);
     }
 
+    /** [API] GET /api/lokasi: saran kelurahan dan fasilitas (stasiun) dari potongan nama; kueri < 3 huruf -> 422. */
     public function test_saran_lokasi(): void
     {
         $this->getJson('/api/lokasi?q=kebon')->assertOk()->assertJsonPath('hasil.0.nama', 'Kebon Uji');
@@ -139,6 +155,7 @@ class ApiTest extends TestCase
         $this->getJson('/api/lokasi?q=ab')->assertStatus(422);
     }
 
+    /** Kueri luar Jabodetabek -> 0 hasil + pesan cakupan; kueri tak bermakna -> 0 hasil + 'Kami belum memahami'. */
     public function test_search_luar_cakupan_dan_tidak_dipahami(): void
     {
         $this->getJson('/api/search?q=Surabaya%20dekat%20stasiun')
@@ -148,6 +165,7 @@ class ApiTest extends TestCase
         $this->assertStringStartsWith('Kami belum memahami', $this->getJson('/api/search?q=asdfghjkl')->json('message'));
     }
 
+    /** 'tidak mau dekat tol' -> kelurahan terdekat tol tidak boleh teratas; alasan menyebut 'jauh dari tol'. */
     public function test_search_jauh_dari_tol(): void
     {
         $r = $this->getJson('/api/search?q=tidak%20mau%20dekat%20tol')->assertOk()->assertJsonCount(3, 'hasil');
@@ -155,6 +173,7 @@ class ApiTest extends TestCase
         $this->assertStringContainsString('jauh dari tol', $r->json('hasil.0.alasan'));
     }
 
+    /** Titik di luar Jabodetabek: bintang null, label luar cakupan, tanpa kesimpulan. */
     public function test_inspect_luar_cakupan_tanpa_skor(): void
     {
         $this->getJson('/api/inspect?lat=-7.25&lng=112.75&persona[]=commuter')
@@ -164,6 +183,7 @@ class ApiTest extends TestCase
             ->assertJsonPath('kesimpulan', []);
     }
 
+    /** Ringkasan zonasi RDTR (zona, KDB, KLB) dan catatan bila titik di kawasan bukan hunian (makam). */
     public function test_inspect_zonasi_dan_bukan_hunian(): void
     {
         DB::insert("INSERT INTO fitur_peta (layer_id, jenis, nama, atribut, sumber, geom, created_at, updated_at) VALUES
@@ -178,6 +198,7 @@ class ApiTest extends TestCase
             ->assertOk()->assertJsonPath('catatan', 'Titik ini berada di makam (Makam Uji), bukan kawasan hunian.');
     }
 
+    /** [FR-03] Ringkasan banjir memakai tingkat tampilan InaRISK (banjir_tampil) bila ada, selain itu teks indeks rendah. */
     public function test_ringkasan_banjir_memakai_tingkat_tampilan(): void
     {
         DB::insert("INSERT INTO fitur_peta (layer_id, jenis, nama, atribut, sumber, geom, created_at, updated_at) VALUES
@@ -190,6 +211,7 @@ class ApiTest extends TestCase
         $this->assertSame('Indeks bahaya banjir InaRISK di bawah 0,50', $teks['banjir']);
     }
 
+    /** [FR-08] Isochrone jalan kaki 10 menit dibentuk dari ruas jalan Valhalla /expansion (palsu) menjadi (Multi)Polygon. */
     public function test_inspect_titik_membentuk_poligon_isochrone_dari_ruas_jalan_valhalla(): void
     {
         // Regresi: query penghalusan poligon pernah ditolak PostgreSQL (ST_Dump di dalam agregat), galatnya
@@ -213,6 +235,7 @@ class ApiTest extends TestCase
         $this->assertContains($r->json('isochrone.features.0.geometry.type'), ['Polygon', 'MultiPolygon']);
     }
 
+    /** [CADANGAN] Valhalla gagal -> isochrone null, skor tetap dihitung dari jarak garis lurus. */
     public function test_inspect_titik_tanpa_valhalla_memakai_jarak_garis_lurus(): void
     {
         // Tanpa Http::fake, permintaan ke Valhalla gagal; /api/inspect harus tetap menjawab dari jarak garis lurus.
@@ -223,6 +246,7 @@ class ApiTest extends TestCase
             ->assertJsonPath('stars.commuter', 3);
     }
 
+    /** Parameter bbox harus 4 angka; salah format -> 422, benar -> FeatureCollection. */
     public function test_bbox_layer_yang_salah_format_ditolak_422(): void
     {
         $this->getJson('/api/layers/mobilitas?bbox=106.8,-6.2')->assertStatus(422)->assertJsonStructure(['message']);
@@ -231,17 +255,20 @@ class ApiTest extends TestCase
             ->assertOk()->assertJsonPath('type', 'FeatureCollection');
     }
 
+    /** [FR-04] Parameter tahun Mesin Waktu divalidasi; tahun tidak masuk akal -> 422. */
     public function test_tahun_mesin_waktu_divalidasi(): void
     {
         $this->getJson('/api/layers/mesin_waktu?tahun=2030')->assertOk();
         $this->getJson('/api/layers/mesin_waktu?tahun=99999')->assertStatus(422);
     }
 
+    /** Kata umum ('jalan') dibuang dari kueri saran lokasi sebelum dicocokkan. */
     public function test_saran_lokasi_tanpa_kata_umum(): void
     {
         $this->getJson('/api/lokasi?q=jalan%20kebon')->assertOk()->assertJsonPath('hasil.0.nama', 'Kebon Uji');
     }
 
+    /** [FR-11] Commute: rute pribadi (BBM + tol) dan publik (transit + jalan kaki/ojol); validasi harga BBM. */
     public function test_commute_mobil_dan_umum(): void
     {
         $this->palsukanLayananLuar();
@@ -269,6 +296,7 @@ class ApiTest extends TestCase
         $this->getJson('/api/commute?dari=-6.2,106.8&ke=-6.2,106.83&bbm=100')->assertStatus(422);
     }
 
+    /** [RUMUS] Motor: costing motorcycle tanpa tol/jalan bebas hambatan, BBM 40 km/liter (Rp800 untuk 3,3 km). */
     public function test_commute_motor_memakai_costing_motorcycle_dan_tanpa_tol(): void
     {
         $this->palsukanLayananLuar();
@@ -285,6 +313,7 @@ class ApiTest extends TestCase
         $this->assertSame(800, $r->json('pribadi.0.biaya_bbm'));
     }
 
+    /** Rute mobil jauh lebih panjang dari jarak lurus pendek -> tawarkan jalan kaki sebagai alternatif. */
     public function test_commute_mobil_memutar_tawarkan_jalan_kaki(): void
     {
         $this->palsukanLayananLuar();
@@ -301,6 +330,7 @@ class ApiTest extends TestCase
         $jauh->assertJsonPath('pribadi.0.jalan_kaki_alternatif', null);
     }
 
+    /** Valhalla 'alternates' -> sampai 3 rute pribadi, urut sesuai respons. */
     public function test_commute_mobil_sampai_3_alternatif(): void
     {
         $shape = 'f}uyJgizujE?oh\\?oh\\';
@@ -321,6 +351,7 @@ class ApiTest extends TestCase
         $this->assertSame([3.3, 4, 4.5], array_column($r->json('pribadi'), 'jarak_km'));
     }
 
+    /** Rute publik maksimal 3 dan terurut dari waktu tempuh tercepat. */
     public function test_commute_publik_array_terurut_dari_tercepat(): void
     {
         $this->palsukanLayananLuar();
@@ -333,6 +364,7 @@ class ApiTest extends TestCase
         $this->assertSame($menit, collect($menit)->sort()->values()->all(), 'publik harus terurut dari waktu tempuh tercepat.');
     }
 
+    /** Ruas ganjil-genap dilaporkan; gg=1 mengirim exclude_polygons ke Valhalla untuk menghindarinya. */
     public function test_commute_hindari_ganjil_genap(): void
     {
         $this->palsukanLayananLuar();
@@ -352,6 +384,7 @@ class ApiTest extends TestCase
             && count($q['exclude_polygons'][0]) === 3);
     }
 
+    /** Pembantu: Http::fake untuk Valhalla, OSRM, dan Commute Data API agar tes commute tanpa internet. */
     private function palsukanLayananLuar(): void
     {
         $garis = ['type' => 'LineString', 'coordinates' => [[106.8049, -6.2049], [106.8349, -6.2049]]];
@@ -380,6 +413,7 @@ class ApiTest extends TestCase
         ]);
     }
 
+    /** [FR-09] [SUBPREF] Persona Family + sub[] di inspect titik/wilayah dan search; sub persona lama mengubah bintang Commuter. */
     public function test_persona_baru_dan_subpreferensi(): void
     {
         $titik = fn (string $jenis, float $lng, float $lat, string $nama) => DB::insert(

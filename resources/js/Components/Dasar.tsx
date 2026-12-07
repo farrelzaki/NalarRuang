@@ -1,4 +1,20 @@
 /** Komponen dasar design system NalarRuang (Ikon, Wordmark, Bintang, SimbolPeta, Toggle, Toast, keadaan). */
+/*
+ * Peran: "batu bata" UI yang dipakai ulang di hampir semua komponen (Peta.tsx, DetailLokasi, Pencarian,
+ * PanelKananPeta, SimulatorRute, PanelLahan, PanelListing, MenuPersona, halaman Landing, dll.).
+ * Berkas ini murni tampilan: tidak memanggil API, tidak menyentuh Leaflet/MapLibre, tidak menyimpan state global.
+ *
+ * Daftar isi (cari dengan Find):
+ *   - Ikon        : ikon SVG dari kamus `ikon-data.ts`.
+ *   - Wordmark    : logo teks "NalarRuang".
+ *   - Bintang     : skor bintang 0-3 per persona [FR-09] (dipakai DetailLokasi).
+ *   - SimbolPeta  : simbol kecil legenda layer [FR-20] (dipakai PanelKananPeta, DetailLokasi, MenuPersona).
+ *   - Toggle      : saklar on/off (toggle layer [FR-03], opsi tol/ganjil-genap di Simulator Rute).
+ *   - Toast       : pesan singkat melayang (Peta.tsx).
+ *   - Memuat      : pemuat kata bergilir ("Menakar risiko banjir...") per konteks proses.
+ *   - Keadaan     : kotak keadaan kosong / peringatan / galat / memuat.
+ *   - PanelKanan  : kerangka panel kanan (judul + tombol tutup).
+ */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useBahasa } from '@/lib/bahasa';
 import { cx, type Simbol } from '@/lib/nalar';
@@ -6,6 +22,11 @@ import { IKON } from './ikon-data';
 
 type IkonProps = { name: string; size?: number; strokeWidth?: number; color?: string; fill?: string; className?: string; label?: string; style?: CSSProperties };
 
+/**
+ * Ikon SVG bergaya Lucide (garis 24x24). `name` = kunci di kamus `IKON` (mis. 'map-pin', 'star').
+ * Nama yang tidak dikenal -> tidak merender apa pun (null), bukan error.
+ * Aksesibilitas: tanpa `label` ikon dianggap hiasan (aria-hidden); dengan `label` ia dibaca pembaca layar (role="img").
+ */
 export function Ikon({ name, size = 16, strokeWidth = 2, color = 'currentColor', fill = 'none', className, label, style }: IkonProps) {
     const node = IKON[name];
     if (!node) return null;
@@ -26,6 +47,8 @@ export function Ikon({ name, size = 16, strokeWidth = 2, color = 'currentColor',
             style={style}
         >
             {node.map(([tag, attrs], i) => {
+                // Nama tag dari data ('path', 'circle', 'rect', ...) dipakai langsung sebagai elemen JSX;
+                // cast ke 'path' hanya untuk memuaskan TypeScript.
                 const Tag = tag as 'path';
                 return <Tag key={i} {...attrs} />;
             })}
@@ -33,6 +56,7 @@ export function Ikon({ name, size = 16, strokeWidth = 2, color = 'currentColor',
     );
 }
 
+/** Logo teks "Nalar*Ruang*" (bagian "Ruang" miring lewat CSS `.nr-wordmark i`). */
 export function Wordmark({ size, style }: { size?: number; style?: CSSProperties }) {
     return (
         <span className="nr-wordmark" style={{ ...(size ? { fontSize: size } : {}), ...style }}>
@@ -41,8 +65,17 @@ export function Wordmark({ size, style }: { size?: number; style?: CSSProperties
     );
 }
 
+/**
+ * [FR-09] Tampilan skor bintang 0-3 per persona (dipakai DetailLokasi / Point Inspector [FR-08]).
+ * Komponen ini HANYA menggambar; angka skornya dihitung server (ambang jarak <=1,2 km = 3 bintang,
+ * <=2,5 km = 2, <=5 km = 1) lalu dikirim lewat respons API.
+ * @param score  skor dari server; dijepit ke rentang 0-3.
+ * @param muted  true = warna pudar. BarisSkor (DetailLokasi) memakai `muted={!sesi}`: persona yang
+ *               bukan bagian profil sesi pengguna ditampilkan pudar.
+ */
 export function Bintang({ score, muted }: { score: number; muted?: boolean }) {
     const { t } = useBahasa();
+    // Jepit ke 0..3 agar nilai di luar rentang tidak merusak jumlah bintang yang diwarnai.
     const nilai = Math.max(0, Math.min(3, score));
     const warna = muted ? 'var(--star-muted)' : 'var(--star-on)';
     return (
@@ -55,10 +88,16 @@ export function Bintang({ score, muted }: { score: number; muted?: boolean }) {
     );
 }
 
+/**
+ * [FR-20] Simbol legenda layer peta (kotak poligon, garis rel, titik POI, ikon halte/tol).
+ * `kind` = jenis simbol (tipe `Simbol` di lib/nalar). Warna di sini harus sama dengan gaya layer di
+ * folder `Map/` agar legenda cocok dengan yang tergambar di peta.
+ * Dipakai PanelKananPeta (daftar layer), DetailLokasi, dan MenuPersona (legenda).
+ */
 export function SimbolPeta({ kind, size = 16 }: { kind: Simbol; size?: number }) {
     const WARNA_TITIK: Record<string, string> = {
         kuliner: '#d97706',   // Kafe & Restoran (Oranye Amber)
-        komersial: '#0284c7', // Mall & Belanja (Ungu Violet)
+        komersial: '#0284c7', // Mall & Belanja (Biru Langit)
     };
 
     // Render simbol berupa titik lingkaran untuk POI (Point)
@@ -80,12 +119,18 @@ export function SimbolPeta({ kind, size = 16 }: { kind: Simbol; size?: number })
         );
     }
 
+    // Tiga "cetakan" simbol: garis putus-putus (jalur rel/trotoar), batang (MRT/LRT), kotak (area poligon,
+    // `isi` = opasitas isian). Semua digambar di viewBox 16x16.
     const garis = (warna: string, d = '4 2.5') => <line x1={1} x2={15} y1={8} y2={8} style={{ stroke: warna, strokeWidth: 3, strokeDasharray: d }} />;
     const batang = (warna: string) => <rect x={0} y={6} width={16} height={4} rx={2} style={{ fill: warna }} />;
     const kotak = (warna: string, isi: number) => (
         <rect x={1.5} y={2.5} width={13} height={11} rx={2} style={{ fill: warna, fillOpacity: isi, stroke: warna, strokeWidth: 1.5 }} />
     );
 
+    // Peta jenis simbol -> gambar SVG. Dikelompokkan per layer [FR-03]:
+    // banjir/genangan = Historis & Risiko; udara-* = Kualitas Udara; rth/hijau = Ekosistem Mikro;
+    // akses/trotoar/halte = Inklusivitas; krl-*/mrt/lrt/brt/tol/stasiun = Mobilitas & Transit;
+    // waktu* = Mesin Waktu; rute/jalan-kaki = Simulator Rute; terpilih = wilayah yang sedang dipilih.
     const isi: Partial<Record<Simbol, ReactNode>> = {
         banjir: kotak('var(--map-banjir)', 0.3),
         'banjir-1': kotak('#f87171', 0.3),
@@ -154,12 +199,21 @@ export function SimbolPeta({ kind, size = 16 }: { kind: Simbol; size?: number })
     );
 }
 
+/**
+ * Saklar on/off (role="switch"). Bentuk visual sepenuhnya dari CSS `.nr-toggle` + `aria-checked`.
+ * Dipakai untuk menyalakan layer [FR-03] (PanelKananPeta) dan opsi tol / ganjil-genap (SimulatorRute [FR-11]).
+ */
 export function Toggle({ checked, label, disabled, onChange }: { checked: boolean; label: string; disabled?: boolean; onChange?: () => void }) {
     return <button type="button" className="nr-toggle" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={onChange} />;
 }
 
+/** Nada pesan toast: menentukan warna titik dan peran ARIA. */
 export type NadaToast = 'info' | 'success' | 'warning' | 'danger';
 
+/**
+ * Pesan singkat melayang (dipakai Peta.tsx lewat fungsi `kabar(...)`, hilang sendiri setelah 4 detik).
+ * Nada 'danger' memakai role="alert" (langsung dibacakan pembaca layar), selain itu role="status".
+ */
 export function Toast({ tone = 'info', children }: { tone?: NadaToast; children: ReactNode }) {
     const warna = { success: 'var(--status-success)', danger: 'var(--status-danger)', warning: 'var(--status-warning)', info: 'var(--navy-900)' }[tone];
     return (
@@ -176,6 +230,8 @@ export function Toast({ tone = 'info', children }: { tone?: NadaToast; children:
  */
 export type KonteksMemuat = 'umum' | 'rekomendasi' | 'lokasi' | 'detail' | 'area' | 'rute' | 'lahan' | 'layer' | 'listing';
 
+// Kosakata pemuat per konteks, pasangan [Indonesia, Inggris] yang diterjemahkan lewat t(...).
+// Konteks dipilih pemanggil, mis. Pencarian memakai 'rekomendasi'/'lokasi', SimulatorRute 'rute', PanelLahan 'lahan'.
 const KATA_MEMUAT: Record<KonteksMemuat, [string, string][]> = {
     umum: [['Menyiapkan data', 'Prepping the data'], ['Menyusun hasil', 'Assembling the results'], ['Hampir siap', 'Almost there']],
     rekomendasi: [['Menimbang persona', 'Weighing your personas'], ['Menyisir kelurahan', 'Combing through villages'], ['Membandingkan skor', 'Comparing scores'], ['Memeringkat Top 3', 'Ranking the Top 3'], ['Menakar kecocokan', 'Gauging the fit']],
@@ -194,6 +250,7 @@ function useGilir(aktif: boolean, jeda = 1800) {
     useEffect(() => {
         if (!aktif) return;
         setI(0);
+        // Aksesibilitas: pengguna yang memilih "kurangi gerakan" melihat kata pertama saja (tidak bergilir).
         if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
         const id = window.setInterval(() => setI((n) => n + 1), jeda);
         return () => window.clearInterval(id);
@@ -215,10 +272,12 @@ export function Memuat({ konteks = 'umum', judul, kecil, className }: { konteks?
     const { t } = useBahasa();
     const i = useGilir(true);
     const kata = [...(judul ? [judul] : []), ...KATA_MEMUAT[konteks].map((k) => t(...k))];
+    // Indeks terus naik; modulo membuat daftar kata berputar tanpa batas.
     const kini = kata[i % kata.length];
     return (
         <span className={cx('nr-memuat', kecil && 'nr-memuat--kecil', className)} role="status" aria-live="polite" aria-label={kini}>
             <BintangMemuat size={kecil ? 13 : 16} />
+            {/* key={kini}: elemen dibuat ulang tiap kata berganti, jadi animasi CSS kilau diputar ulang. */}
             <span key={kini} className="nr-memuat__kata">
                 {kini}
                 <span className="nr-memuat__titik" aria-hidden="true">
@@ -231,6 +290,11 @@ export function Memuat({ konteks = 'umum', judul, kecil, className }: { konteks?
     );
 }
 
+/**
+ * Kotak keadaan seragam untuk panel: 'kosong' (hasil tidak ada), 'peringatan', 'galat' (gagal memuat API),
+ * 'memuat' (pemuat kata + kerangka skeleton). `action`/`onAction` = tombol opsional, mis. "Coba lagi".
+ * Dipakai Pencarian, DetailLokasi, SimulatorRute, PanelLahan, PanelListing.
+ */
 export function Keadaan({ kind, title, text, action, onAction, konteks }: { kind: 'kosong' | 'peringatan' | 'galat' | 'memuat'; title?: string; text?: string; action?: string; onAction?: () => void; konteks?: KonteksMemuat }) {
     if (kind === 'memuat') {
         return (
@@ -242,6 +306,7 @@ export function Keadaan({ kind, title, text, action, onAction, konteks }: { kind
             </div>
         );
     }
+    // Ikon dan warna per jenis keadaan (variabel ini bukan peta geografis, hanya tabel pemetaan).
     const peta = { kosong: ['search-x', 'var(--ink-60)'], peringatan: ['triangle-alert', 'var(--amber-600)'], galat: ['circle-alert', 'var(--red-600)'] } as const;
     const [ikon, warna] = peta[kind];
     return (
@@ -262,6 +327,7 @@ export function Keadaan({ kind, title, text, action, onAction, konteks }: { kind
     );
 }
 
+/** Kerangka panel sisi kanan: kepala berjudul + tombol tutup (X) + isi. Dipakai PanelKananPeta (Layer, Profil Persona). */
 export function PanelKanan({ title, className, onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
     const { t } = useBahasa();
     return (

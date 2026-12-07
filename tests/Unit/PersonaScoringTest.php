@@ -1,5 +1,11 @@
 <?php
 
+/**
+ * Tes unit App\Services\PersonaScoring: inti skor persona [FR-09], kalimat auto-summary [FR-17],
+ * dan subpreferensi persona fase 6 [SUBPREF]. Dipakai InspectController, SearchController, LahanController.
+ * Logika murni, tanpa basis data.
+ */
+
 namespace Tests\Unit;
 
 use App\Services\PersonaScoring;
@@ -14,6 +20,7 @@ class PersonaScoringTest extends TestCase
         $this->skor = new PersonaScoring();
     }
 
+    /** [RUMUS] Ambang bintang: <=1,2 km = 3, <=2,5 km = 2, <=5 km = 1, lebih jauh = 0; jarak null = null. */
     public function test_bintang_dari_jarak_mengikuti_ambang_15_minute_city(): void
     {
         $this->assertSame(3, $this->skor->bintangJarak(1000));
@@ -24,6 +31,7 @@ class PersonaScoringTest extends TestCase
         $this->assertNull($this->skor->bintangJarak(null));
     }
 
+    /** [RUMUS] Bintang Zen berawal dari kategori udara lalu dikurangi bila RTH jauh/tidak ada; udara null = null. */
     public function test_zen_dari_kualitas_udara_dikurangi_jarak_rth(): void
     {
         $this->assertSame(3, $this->skor->bintangZen('sehat', 800));
@@ -33,6 +41,7 @@ class PersonaScoringTest extends TestCase
         $this->assertNull($this->skor->bintangZen(null, 500));
     }
 
+    /** Centang wilayah [FR-09]: cocok bila fasilitas utama di dalam atau <= 2,5 km dari batas; Zen juga butuh udara tidak 'tidak_sehat'. */
     public function test_wilayah_cocok_bila_ada_fasilitas_utama(): void
     {
         $this->assertTrue($this->skor->cocokWilayah('commuter', 0), 'Fasilitas di dalam wilayah.');
@@ -43,6 +52,7 @@ class PersonaScoringTest extends TestCase
         $this->assertFalse($this->skor->cocokWilayah('zen', 0, 'tidak_sehat'));
     }
 
+    /** [FR-17] Kalimat kesimpulan titik/wilayah sesuai bintang, nama fasilitas, jarak, dan peringatan banjir tinggi. */
     public function test_kalimat_kesimpulan(): void
     {
         $this->assertSame('Buat gaya hidup Commuter: Sangat mendukung aktivitasmu!', $this->skor->kesimpulanTitik('commuter', 3));
@@ -59,6 +69,7 @@ class PersonaScoringTest extends TestCase
             $this->skor->kesimpulanTitik('zen', 2, ['nama' => '', 'meter' => 300, 'kualitas_udara' => 'sehat', 'banjir' => 'tinggi']));
     }
 
+    /** [SUBPREF] subTerpilih() menyaring sub[] tak dikenal, mengisi bawaan; caraLama() hanya true bila sub sama dengan bawaan persona lama. */
     public function test_subpreferensi_bawaan_dan_pilihan(): void
     {
         $sub = PersonaScoring::subTerpilih(['family.sd', 'family.masjid', 'family.tidak_ada', 'zen.taman', 'hantu.x']);
@@ -70,6 +81,7 @@ class PersonaScoringTest extends TestCase
         $this->assertFalse(PersonaScoring::caraLama('family', PersonaScoring::SUB_BAWAAN['family']), 'Persona baru selalu dihitung dengan subpreferensi.');
     }
 
+    /** [SUBPREF] grupJarak(): masjid+gereja digabung jadi grup 'ibadah' (SQL OR); item khusus (udara, bebas_banjir) bukan jarak. */
     public function test_item_satu_grup_digabung_dan_item_khusus_tidak_jadi_jarak(): void
     {
         $grup = PersonaScoring::grupJarak('family', ['sd', 'masjid', 'gereja'], 'f.');
@@ -80,6 +92,7 @@ class PersonaScoringTest extends TestCase
         $this->assertSame('masjid', PersonaScoring::labelGrup('family', 'ibadah', ['masjid']));
     }
 
+    /** [RUMUS] bintangGabungan(): rata-rata bintang per grup dibulatkan lalu dikurangi penalti; jarak null dihitung 0, komponen khusus null diabaikan. */
     public function test_bintang_gabungan_rata_rata_dan_penalti(): void
     {
         // SD 800 m (3), masjid 2 km (2), pasar tidak ada (0): rata-rata 1,67 -> 2.
@@ -89,6 +102,7 @@ class PersonaScoringTest extends TestCase
         $this->assertNull($this->skor->bintangGabungan([], [null]));
     }
 
+    /** [RUMUS] Persona Investor: bintang dari zona RDTR dan nilai KLB; null bila data tidak ada. */
     public function test_investor_zona_dan_klb(): void
     {
         $this->assertSame(3, $this->skor->bintangZona('Zona Perumahan'));
@@ -99,6 +113,7 @@ class PersonaScoringTest extends TestCase
         $this->assertNull($this->skor->bintangKlb(null));
     }
 
+    /** [FR-17] Kalimat rincian persona baru menyebut tiap fasilitas, jarak, atau 'belum ada' bila tidak terjangkau. */
     public function test_kalimat_rincian_persona_baru(): void
     {
         $this->assertSame(
@@ -111,6 +126,7 @@ class PersonaScoringTest extends TestCase
         );
     }
 
+    /** [RUMUS] skorCariSub() untuk pemeringkatan pencarian [FR-06] memakai metrik jarak tersimpan per wilayah. */
     public function test_skor_cari_sub_memakai_metrik_wilayah(): void
     {
         $d = ['family.sd' => 0, 'family.masjid' => 2500, 'family.gereja' => 500];

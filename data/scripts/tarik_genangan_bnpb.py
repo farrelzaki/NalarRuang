@@ -13,6 +13,14 @@ Ini catatan satu kejadian besar, bukan peta kerawanan. Di aplikasi sebaiknya dit
 "pernah tergenang saat banjir 2020", berdampingan dengan peta bahaya InaRISK.
 
 Butuh: Python 3 (pustaka standar). Jalankan dari akar repo:  python data/scripts/tarik_genangan_bnpb.py
+
+[DATA] [FR-03] Layer Historis & Risiko. Peran dalam sistem: DataNyataSeeder::genangan() memuat semua
+genangan_*.geojson ke fitur_peta (layer 'historis_risiko', jenis 'genangan', tahun 2020) lalu menghaluskan
+tepinya dengan ST_ChaikinSmoothing di PostGIS (skrip ini tidak menghaluskan). Porsi genangan per kelurahan
+dihitung DemoPetaSeeder::hitungMetrikWilayah() (porsi_genangan), dan InspectController memeriksa genangan di titik.
+Catatan: seeder memberi SEMUA berkas label "Januari 2020", padahal berkas Tangerang/Tangsel adalah kejadian Maret 2020.
+
+Isi berkas: ambil() (query ArcGIS REST), bulat() (bulatkan koordinat bersarang), main().
 """
 import json
 import os
@@ -31,6 +39,7 @@ LAYER = {
 
 
 def ambil(path, params):
+    """[DATA] Panggil endpoint /query layanan ArcGIS BNPB `path` dengan parameter `params`; kembalikan JSON."""
     url = DASAR + path + '/query?' + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     with urllib.request.urlopen(req, timeout=180) as r:
@@ -38,10 +47,13 @@ def ambil(path, params):
 
 
 def bulat(c):
+    """Bulatkan koordinat ke 6 desimal (~0,1 m) secara rekursif; bekerja untuk Polygon maupun MultiPolygon."""
     return round(c, 6) if isinstance(c, (int, float)) else [bulat(x) for x in c]
 
 
 def main():
+    """[ALUR] Untuk tiap layer BNPB: ambil daftar objectId, unduh fitur per 500 id sebagai GeoJSON EPSG:4326,
+    tulis <nama>.geojson, lalu catat jumlah fitur di ringkasan.json."""
     os.makedirs(KELUAR, exist_ok=True)
     ringkas = {}
     for nama, path in LAYER.items():
@@ -49,14 +61,16 @@ def main():
         ids = sorted(ambil(path, {'where': '1=1', 'returnIdsOnly': 'true', 'f': 'json'}).get('objectIds') or [])
         total, fitur = len(ids), []
         for i in range(0, total, 500):
+            # outSR=4326: server memproyeksikan ulang ke WGS84 lon/lat, SRID yang sama dengan penyimpanan PostGIS.
             d = ambil(path, {'objectIds': ','.join(map(str, ids[i:i + 500])), 'outFields': '*', 'outSR': 4326,
                              'f': 'geojson'})
             for f in d.get('features') or []:
+                # Fitur tanpa geometri dilewati; jumlah 'di_layanan' vs 'disimpan' di ringkasan menunjukkan selisihnya.
                 if f.get('geometry'):
                     f['geometry']['coordinates'] = bulat(f['geometry']['coordinates'])
                     fitur.append({'type': 'Feature', 'geometry': f['geometry'],
                                   'properties': {'sumber': 'BNPB', 'kejadian': nama, **(f.get('properties') or {})}})
-            time.sleep(1)
+            time.sleep(1)   # jeda sopan antarpermintaan ke server pemerintah
         with open(f'{KELUAR}/{nama}.geojson', 'w', encoding='utf-8') as f:
             json.dump({'type': 'FeatureCollection', 'features': fitur}, f, ensure_ascii=False, separators=(',', ':'))
         ringkas[nama] = {'di_layanan': total, 'disimpan': len(fitur)}

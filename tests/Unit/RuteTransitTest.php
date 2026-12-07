@@ -1,5 +1,11 @@
 <?php
 
+/**
+ * Tes unit App\Services\RuteTransit::rakit(): merakit rute transit multimoda (KRL, TransJakarta, transfer)
+ * dari respons /fares Commute Data API menjadi garis, langkah, biaya, dan menit untuk Commute Simulator [FR-11].
+ * Dipakai CommuteController. Fungsi routing dan warna koridor disuntik sebagai closure agar tes tanpa jaringan.
+ */
+
 namespace Tests\Unit;
 
 use App\Services\RuteTransit;
@@ -23,6 +29,7 @@ class RuteTransitTest extends TestCase
         ];
     }
 
+    /** Koordinat [lng, lat] tiap halte/stasiun yang dirujuk tarif(). */
     private function koordinat(): array
     {
         return [
@@ -31,6 +38,7 @@ class RuteTransitTest extends TestCase
         ];
     }
 
+    /** [RUMUS] Rute KRL -> transfer -> TJ: garis per ruas, biaya 8500, waktu 88 menit, rincian dan langkah navigasi. */
     public function test_rakit_rute_multimoda(): void
     {
         $dipanggil = [];
@@ -59,6 +67,7 @@ class RuteTransitTest extends TestCase
         $this->assertSame(['tj', 'tj', 1], [$rute['langkah'][2]['jenis'], $rute['langkah'][2]['lin'], $rute['langkah'][2]['garis']]);
     }
 
+    /** Warna koridor TJ dari data dipakai sebagai 'lin'; 'jenis' tetap 'tj' untuk ikon. */
     public function test_koridor_tj_pakai_warna_sungguhan_bila_tersedia(): void
     {
         $diminta = [];
@@ -80,6 +89,7 @@ class RuteTransitTest extends TestCase
         $this->assertSame('tj', $rute['langkah'][2]['jenis']);
     }
 
+    /** [CADANGAN] Tanpa warna koridor, 'lin' jatuh ke 'tj' generik. */
     public function test_koridor_tj_tanpa_warna_data_tetap_navy_generik(): void
     {
         $rute = (new RuteTransit())->rakit($this->tarif(), $this->koordinat(), ['KCI:B' => 'Lin Bogor'], fn () => null, fn () => null);
@@ -87,6 +97,7 @@ class RuteTransitTest extends TestCase
         $this->assertSame('tj', $rute['langkah'][2]['lin']);
     }
 
+    /** [CADANGAN] totalFare null -> biaya dijumlah dari fare tiap segmen (8500). */
     public function test_tarif_kosong_dijumlah_dari_segmen(): void
     {
         $tarif = $this->tarif();
@@ -97,6 +108,7 @@ class RuteTransitTest extends TestCase
         $this->assertSame(8500, $rute['biaya']);
     }
 
+    /** Respons tanpa legs menghasilkan null (tidak ada rute transit). */
     public function test_tanpa_ruas_null(): void
     {
         $this->assertNull((new RuteTransit())->rakit(['legs' => []], [], [], fn () => null));

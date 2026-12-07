@@ -1,5 +1,10 @@
 <?php
 
+/**
+ * Tes unit App\Services\RailGraph: graf jalur rel dari LineString dan jalur terpendek Dijkstra.
+ * Dipakai CommuteController (grafRel) agar rute KRL/MRT/LRT mengikuti rel, bukan garis lurus ([FR-11]).
+ */
+
 namespace Tests\Unit;
 
 use App\Services\RailGraph;
@@ -7,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 
 class RailGraphTest extends TestCase
 {
+    /** Jalur dari ujung selatan ke cabang utara melewati simpul tengah: 4 koordinat, panjang +-4448 m. */
     public function test_jalur_terpendek_mengikuti_percabangan(): void
     {
         // Dua lintasan berbagi simpul tengah: A–T–B dan T–C.
@@ -23,6 +29,7 @@ class RailGraphTest extends TestCase
         $this->assertEqualsWithDelta(4448, $hasil['meter'], 30);
     }
 
+    /** Celah +-11 m antarlintasan harus disambung sehingga rute tidak memutar lewat cabang timur (< 4600 m). */
     public function test_celah_kecil_antarlintasan_disambung(): void
     {
         // Lintasan utara berhenti +-11 m sebelum lintasan selatan; tanpa penyambungan, satu-satunya jalan
@@ -39,6 +46,7 @@ class RailGraphTest extends TestCase
         $this->assertLessThan(4600, $hasil['meter']);
     }
 
+    /** Rel ganda sejajar: pindah rel di tempat, bukan memutar ke wesel 4 km (< 1300 m). */
     public function test_jalur_ganda_tidak_memutar_ke_wesel(): void
     {
         // Dua rel sejajar (+-9 m) yang hanya tersambung di wesel selatan; stasiun awal menempel ke rel barat,
@@ -55,6 +63,7 @@ class RailGraphTest extends TestCase
         $this->assertLessThan(1300, $hasil['meter']);
     }
 
+    /** Titik awal sama dengan tujuan menghasilkan null (tidak ada rute). */
     public function test_jalur_null_bila_titik_sama(): void
     {
         $graf = new RailGraph([[[106.80, -6.50], [106.80, -6.49]]]);

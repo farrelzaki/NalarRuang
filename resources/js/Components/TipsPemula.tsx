@@ -2,15 +2,35 @@
  * Mode Newbie/Pro (spesifikasi 22 Nov 2026, dikerjakan 29 Nov 2026). Pilihan mode hanya di sesi klien
  * (sessionStorage, seperti persona, BR-6). Newbie: tur dengan penjelasan tambahan, tips sekali per fitur,
  * opsi lanjutan dilipat. Pro: tanpa tur dan tips, semua opsi terbuka.
+ *
+ * [MODE-PEMULA] Isi berkas:
+ *   - ModePengguna, bacaModeSesi(), simpanModeSesi()  : baca/tulis mode di sessionStorage ('nalarruang.mode').
+ *   - tipsTerlihat(), tandaiTips()                    : daftar tips yang sudah muncul di sesi ('nalarruang.tips').
+ *   - TIPS                                            : teks tips dwibahasa per fitur (kunci = nama panel).
+ *   - KartuTips                                       : kartu kecil yang menampilkan satu tips.
+ *
+ * Dipakai oleh Pages/Peta.tsx: mode dibaca saat halaman dimuat, dipilih di DialogPersona/DrawerMenu (MenuPersona.tsx),
+ * dan efek di Peta.tsx memunculkan tips sekali per fitur saat panel pertama kali dibuka (hilang sendiri setelah 12 detik).
+ * Mode juga dipakai SimulatorRute (prop `sederhana`) untuk melipat opsi lanjutan.
+ *
+ * [BR-6] Mode dan tips tidak pernah dikirim ke server; hanya sessionStorage (hilang saat tab ditutup).
  */
 import { useBahasa, type Dwi } from '@/lib/bahasa';
 import { Ikon } from './Dasar';
 
+/** [MODE-PEMULA] Dua mode tampilan: 'newbie' (tur + tips + opsi dilipat) atau 'pro' (tanpa bantuan). */
 export type ModePengguna = 'newbie' | 'pro';
 
+// [BR-6] Kunci sessionStorage: hanya hidup selama tab browser terbuka, tidak pernah ke cookie/server.
 const KUNCI_MODE = 'nalarruang.mode';
 const KUNCI_TIPS = 'nalarruang.tips';
 
+/**
+ * Baca mode dari sessionStorage. Mengembalikan null bila belum dipilih atau nilainya tidak sah.
+ * Dipanggil sekali sebagai nilai awal state `modePengguna` di Pages/Peta.tsx. Null tidak memicu dialog sendiri:
+ * DialogPersona memakai bawaan 'newbie', sedangkan DrawerMenu menampilkan 'pro' aktif.
+ * try/catch: sessionStorage bisa melempar galat (mode privat/diblokir), maka dianggap belum ada.
+ */
 export function bacaModeSesi(): ModePengguna | null {
     try {
         const v = sessionStorage.getItem(KUNCI_MODE);
@@ -20,6 +40,7 @@ export function bacaModeSesi(): ModePengguna | null {
     }
 }
 
+/** [BR-6] Simpan mode ke sessionStorage; gagal diam-diam (mode tetap ada di state React). */
 export function simpanModeSesi(m: ModePengguna): void {
     try {
         sessionStorage.setItem(KUNCI_MODE, m);
@@ -28,7 +49,10 @@ export function simpanModeSesi(m: ModePengguna): void {
     }
 }
 
-/** Kunci tips yang sudah ditampilkan di sesi ini. */
+/**
+ * Kunci tips yang sudah ditampilkan di sesi ini.
+ * Disimpan sebagai array JSON; isi rusak/bukan array dianggap kosong. Kunci khusus 'tur' menandai tur Newbie sudah jalan.
+ */
 export function tipsTerlihat(): string[] {
     try {
         const v = JSON.parse(sessionStorage.getItem(KUNCI_TIPS) ?? '[]');
@@ -38,6 +62,7 @@ export function tipsTerlihat(): string[] {
     }
 }
 
+/** Tandai satu tips sudah tampil (agar tidak muncul lagi di sesi ini). Set dipakai supaya kunci tidak dobel. */
 export function tandaiTips(kunci: string): void {
     try {
         sessionStorage.setItem(KUNCI_TIPS, JSON.stringify([...new Set([...tipsTerlihat(), kunci])]));
@@ -46,7 +71,11 @@ export function tandaiTips(kunci: string): void {
     }
 }
 
-/** Tips singkat per fitur untuk pengguna baru: apa yang sedang dilihat dan langkah berikutnya. */
+/**
+ * Tips singkat per fitur untuk pengguna baru: apa yang sedang dilihat dan langkah berikutnya.
+ * Kunci = nama panel di Pages/Peta.tsx (panel kiri: top3, detail, lokasi, rute, lahan, listing;
+ * panel kanan: layer, persona). Tiap nilai berupa pasangan Dwi [Indonesia, Inggris].
+ */
 export const TIPS: Record<string, { judul: Dwi; isi: Dwi }> = {
     top3: {
         judul: ['Ini 3 kawasan paling cocok', 'These are the 3 best-matching areas'],
@@ -82,6 +111,10 @@ export const TIPS: Record<string, { judul: Dwi; isi: Dwi }> = {
     },
 };
 
+/**
+ * [MODE-PEMULA] Kartu tips mengambang. `kunci` memilih isi dari TIPS (kunci tak dikenal -> tidak tampil).
+ * role="status" agar pembaca layar mengumumkan tips tanpa memindah fokus. onTutup dipanggil tombol X.
+ */
 export function KartuTips({ kunci, onTutup }: { kunci: string; onTutup: () => void }) {
     const { t } = useBahasa();
     const tips = TIPS[kunci];

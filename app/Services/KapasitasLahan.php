@@ -3,7 +3,27 @@
 namespace App\Services;
 
 /**
- * Estimasi kapasitas lahan untuk Uji Lahan (FR-23, terinspirasi TestFit). Logika murni: tanpa HTTP, tanpa basis data.
+ * [FR-23] Estimasi kapasitas lahan untuk Uji Lahan (FR-23, terinspirasi TestFit). Logika murni: tanpa HTTP, tanpa basis data.
+ *
+ * PERAN DALAM SISTEM
+ * - Dipakai oleh App\Http\Controllers\Api\LahanController ([API] POST /api/lahan), di-inject lewat konstruktor
+ *   (`$this->kapasitas`) dan juga dipanggil statis (`KapasitasLahan::...`). Dites di tests/Unit/KapasitasLahanTest.php.
+ * - Pembagian kerja: geometri (sempadan, grid kavling, petak unit, slot parkir) dihitung LahanController di PostGIS;
+ *   kelas ini hanya menerima ANGKA hasilnya (luas, jumlah petak) lalu menerapkan aturan KDB/KLB/KDH, lantai, dan parkir.
+ *
+ * [ALUR] Pengguna menggambar lahan di peta -> klien POST /api/lahan -> LahanController membaca zona RDTR (PostGIS) ->
+ *   asumsi() menjepit masukan -> intensitas() membaca KDB/KLB -> geometri tata letak di PostGIS -> rumah()/gedung()/bangunan()
+ *   menghitung jumlah unit -> ringkasan() menandai pelanggaran -> JSON kembali ke panel Uji Lahan.
+ *
+ * DAFTAR ISI (cari dengan Ctrl+F):
+ * - [BAGIAN] Konstanta asumsi & batas        : TIPE, BAWAAN, RENTANG, POLA, JENIS_ZONA, SLOT_*, ASUMSI_INTENSITAS, LANTAI_MAKS
+ * - [BAGIAN] Masukan & intensitas RDTR       : asumsi(), intensitas(), tingkat()
+ * - [BAGIAN] Hitungan kapasitas per tipe     : rumah(), bangunan(), gedung(), rumahPribadi(), perkiraanKamar()
+ * - [BAGIAN] Unit, koridor & komposisi       : porsiTipe(), luasRataUnit(), lebarUnit(), tebalGedung(), sebarTipe(), porsiLingkar()
+ * - [BAGIAN] Parkir                          : jenisParkir(), butuhParkir(), ukuranSlot(), slotMiring(), lantaiParkir(), sisiTower()
+ * - [BAGIAN] Ringkasan kepatuhan             : ringkasan()
+ * - [BAGIAN] Akses (gerbang & pintu)         : aksesBerlaku(), lebarAkses(), lebarGerbang(), panjangGerbang(), lebarPintu(), panjangPintu()
+ * - [BAGIAN] Target jumlah (kebalikan)       : langkahTarget(), lebarKavlingBerikut(), skalaKomposisi()
  *
  * Tiga tipe bangunan:
  * - rumah     : jumlah rumah = jumlah kavling yang benar-benar muat di lahan (dihitung geometris di PostGIS);
@@ -16,9 +36,19 @@ namespace App\Services;
  */
 class KapasitasLahan
 {
+    // ===== [BAGIAN] Konstanta asumsi & batas =====
+
+    /**
+     * Tipe bangunan yang bisa diuji. 'pribadi' = rumah tinggal pribadi satu kavling (bukan pengembangan massal).
+     * Dipakai LahanController untuk validasi `tipe` (in:rumah,kos,apartemen,pribadi).
+     */
     public const TIPE = ['rumah', 'kos', 'apartemen', 'pribadi'];
 
-    /** Asumsi bawaan per tipe; bisa diubah pengguna dalam rentang RENTANG. */
+    /**
+     * [RUMUS] Asumsi bawaan per tipe; bisa diubah pengguna dalam rentang RENTANG.
+     * Satuan: meter / m² / rasio (porsi 0–1). `lantai` null = pakai lantai maksimum yang diizinkan KLB.
+     * Rumah tapak: kavling 6 x 15 m (90 m²) dengan jalan lingkungan 8 m.
+     */
     public const BAWAAN = [
         'rumah' => ['lebar_kavling' => 6.0, 'panjang_kavling' => 15.0, 'lebar_jalan' => 8.0],
         'kos' => ['luas_kamar' => 12.0, 'sempadan' => 2.0, 'lantai' => null, 'rasio_motor' => 1.0, 'sudut_parkir' => 90.0, 'padding_parkir' => 0.0, 'maks_baris' => 0],
@@ -28,7 +58,7 @@ class KapasitasLahan
         'pribadi' => ['luas_bangunan' => null, 'lantai' => null, 'mobil' => 2, 'kolam' => 0.0, 'sempadan' => 3.0],
     ];
 
-    /** Rentang masukan asumsi [min, max]. */
+    /** Rentang masukan asumsi [min, max]. Nilai di luar rentang dijepit (clamp) oleh asumsi(), bukan ditolak. */
     public const RENTANG = [
         'lebar_kavling' => [4, 20],
         'panjang_kavling' => [8, 30],
@@ -115,7 +145,11 @@ class KapasitasLahan
     /** Satu slot parkir mobil 2,5 x 5 m dengan lorong 6 m. */
     public const SLOT_PARKIR = ['lebar' => 2.5, 'panjang' => 5.0, 'lorong' => 6.0];
 
-    /** Intensitas asumsi bila zona RDTR tidak tersedia (KDB dalam persen, KLB rasio). */
+    /**
+     * [RUMUS] [CADANGAN] Intensitas asumsi bila zona RDTR tidak tersedia (KDB dalam persen, KLB rasio).
+     * KDB = Koefisien Dasar Bangunan (porsi lahan yang boleh ditutup tapak), KLB = Koefisien Lantai Bangunan
+     * (total luas semua lantai dibagi luas lahan). Dipakai di luar DKI atau bila zona RDTR tidak punya angka.
+     */
     public const ASUMSI_INTENSITAS = [
         'rumah' => ['kdb' => 60.0, 'klb' => 1.2],
         'kos' => ['kdb' => 60.0, 'klb' => 1.8],
@@ -129,9 +163,14 @@ class KapasitasLahan
     /** Alternatif intensitas RDTR yang dipakai: 1 untuk bangunan tapak/rendah, 2 untuk bangunan vertikal. */
     public const ALTERNATIF = ['rumah' => 1, 'kos' => 1, 'apartemen' => 2, 'pribadi' => 1];
 
+    // ===== [BAGIAN] Masukan & intensitas RDTR =====
+
     /**
      * Gabungkan asumsi pengguna dengan bawaan, dijepit ke RENTANG. Kunci yang tidak dikenal dibuang.
+     * Dipanggil LahanController di awal permintaan POST /api/lahan. Nilai kosong/non-angka diabaikan (tetap bawaan);
+     * `lantai`, `maks_baris`, `mobil` dibulatkan ke bilangan bulat.
      *
+     * @param  string  $tipe  salah satu TIPE (sudah divalidasi controller)
      * @param  array<string, mixed>  $masukan
      * @return array<string, float|int|null>
      */
@@ -146,6 +185,7 @@ class KapasitasLahan
                 continue;
             }
             [$min, $max] = self::RENTANG[$kunci];
+            // Jepit: max(min, min(max, x)) supaya masukan ekstrem tidak membuat hitungan geometri meledak.
             $nilai = (float) max($min, min($max, (float) $masukan[$kunci]));
             $hasil[$kunci] = in_array($kunci, ['lantai', 'maks_baris', 'mobil'], true) ? (int) round($nilai) : $nilai;
         }
@@ -162,6 +202,12 @@ class KapasitasLahan
      * Baca intensitas RDTR DKI. Angka tunggal dipakai langsung ("55", "1,2"). Teks bertingkat menurut luas persil (LP),
      * mis. "- Luas LP kurang dari 60 m2 : Alternatif 1 : 1.2, Alternatif 2 : 3.6, - Luas LP 60 m2 - 120 m2 : ...",
      * dipilih tingkat yang memuat $luasPersil dan nilai Alternatif yang diminta. null bila tidak terbaca.
+     *
+     * [DATA] Teks `kdb_teks`/`klb_teks` disimpan DataNyataSeeder::zonasi() dari RDTR DKI 2022 (Pergub 31/2022).
+     * Dipanggil LahanController saat zona tidak punya angka tunggal `kdb`/`klb`.
+     *
+     * @param  float  $luasPersil  luas lahan (m²) untuk memilih tingkat
+     * @param  int  $alternatif  1 = bangunan tapak/rendah, 2 = vertikal (lihat ALTERNATIF)
      */
     public static function intensitas(?string $teks, float $luasPersil, int $alternatif = 1): ?float
     {
@@ -170,6 +216,7 @@ class KapasitasLahan
             return null;
         }
 
+        // Kasus 1: angka tunggal (koma desimal Indonesia diubah ke titik).
         $tunggal = str_replace(',', '.', $teks);
         if (preg_match('/^\d+(\.\d+)?$/', $tunggal)) {
             return (float) $tunggal;
@@ -180,6 +227,7 @@ class KapasitasLahan
             return null;
         }
 
+        // Kasus 2: teks bertingkat. Cari tingkat (min, max] yang memuat luas persil; tingkat "kurang dari" mulai dari 0 inklusif.
         foreach ($tingkat as $t) {
             $diAtasMin = $t['min'] === null || $luasPersil > $t['min'] || ($t['min'] == 0.0 && $luasPersil >= 0);
             $diBawahMax = $t['max'] === null || $luasPersil <= $t['max'];
@@ -198,6 +246,8 @@ class KapasitasLahan
 
     /**
      * Pecah teks bertingkat menjadi daftar [min, max, nilai[alternatif]]; min eksklusif, max inklusif, null = tak berbatas.
+     * Parser teks bebas RDTR: dipecah di setiap "- Luas LP", kepala (sebelum kata "Alternatif") memberi rentang luas,
+     * lalu tiap "Alternatif N : x" memberi nilai. Hasil diurutkan menurut min.
      *
      * @return list<array{min: ?float, max: ?float, nilai: array<int, float>}>
      */
@@ -215,6 +265,7 @@ class KapasitasLahan
             preg_match_all('/\d+(?:[.,]\d+)?/', str_replace('m2', '', strtolower($kepala)), $angka);
             $angka = array_map(fn ($x) => (float) str_replace(',', '.', $x), $angka[0]);
 
+            // "kurang dari X" -> [0, X]; "X - Y" -> [X, Y]; satu angka saja (mis. "lebih dari 240") -> [X, tak berbatas].
             $kurang = str_contains(strtolower($kepala), 'kurang');
             if ($kurang && count($angka) >= 1) {
                 [$min, $max] = [0.0, $angka[0]];
@@ -244,8 +295,13 @@ class KapasitasLahan
         return $hasil;
     }
 
+    // ===== [BAGIAN] Hitungan kapasitas per tipe =====
+
     /**
-     * Rumah tapak: angka turunan dari jumlah kavling yang muat (hasil PostGIS).
+     * [RUMUS] Rumah tapak: angka turunan dari jumlah kavling yang muat (hasil PostGIS).
+     * Jumlah rumah = $jumlahKavling (tidak dihitung ulang di sini). Per kavling: tapak = luas kavling x KDB,
+     * lantai = floor(KLB x luas kavling / tapak) dijepit 1..LANTAI_MAKS, luas bangunan = min(KLB x kavling, tapak x lantai).
+     * Dipanggil LahanController (pola grid/cluster dan saat target jumlah rumah).
      *
      * @param  array{lebar_kavling: float, panjang_kavling: float, lebar_jalan: float}  $asumsi
      * @return array<string, mixed>
@@ -258,6 +314,7 @@ class KapasitasLahan
         $klbPakai = $klb ?? self::ASUMSI_INTENSITAS['rumah']['klb'];
 
         $tapakPerRumah = $luasKavling * $kdb / 100;
+        // 1e-9 menahan galat pembulatan float (mis. 1.9999999 tidak jatuh ke 1 saat floor).
         $lantaiMaks = $tapakPerRumah > 0 ? max(1, min(self::LANTAI_MAKS['rumah'], (int) floor($klbPakai * $luasKavling / $tapakPerRumah + 1e-9))) : 0;
         $luasBangunanPerRumah = min($klbPakai * $luasKavling, $tapakPerRumah * $lantaiMaks);
 
@@ -271,13 +328,16 @@ class KapasitasLahan
             'lantai_maks' => $lantaiMaks,
             'luas_tapak_m2' => round($tapakPerRumah * $jumlahKavling, 1),
             'luas_lantai_m2' => round($luasBangunanPerRumah * $jumlahKavling, 1),
+            // Porsi lahan yang bukan kavling (jalan + taman/fasum) dan kepadatan (1 ha = 10.000 m²).
             'porsi_jalan_fasum' => $luasLahan > 0 ? round(max(0, 1 - $luasSemuaKavling / $luasLahan), 3) : null,
             'kepadatan_per_ha' => $luasLahan > 0 ? round($jumlahKavling / ($luasLahan / 10000), 1) : null,
         ];
     }
 
     /**
-     * Kos atau apartemen: satu massa bangunan di dalam lahan.
+     * [RUMUS] [CADANGAN] Kos atau apartemen: satu massa bangunan di dalam lahan.
+     * Hitungan cadangan dipakai LahanController::bangunanSederhana() bila lahan terlalu sempit untuk gedung berkoridor (lihat gedung()):
+     * jumlah unit = floor(luas lantai x EFISIENSI_CADANGAN / luas per unit).
      *
      * $luasTapakTersedia = luas lahan setelah dikurangi sempadan (dari PostGIS). Tapak dibatasi KDB × luas lahan,
      * total lantai dibatasi KLB × luas lahan, jumlah lantai dibatasi LANTAI_MAKS dan pilihan pengguna.
@@ -292,6 +352,7 @@ class KapasitasLahan
         $luasPerUnit = $tipe === 'kos' ? (float) $asumsi['luas_kamar'] : $this->luasRataUnit($asumsi);
         $efisiensi = self::EFISIENSI_CADANGAN;
 
+        // Tapak = yang lebih kecil antara lahan setelah sempadan dan batas KDB; total lantai dibatasi KLB.
         $tapak = max(0.0, min($luasTapakTersedia, $luasLahan * $kdb / 100));
         $totalLantaiMaks = $luasLahan * $klbPakai;
 
@@ -299,6 +360,7 @@ class KapasitasLahan
             return $this->kosong($tipe, $tapak);
         }
 
+        // Lantai maksimum = KLB x lahan / tapak, dijepit LANTAI_MAKS; pengguna boleh memilih lebih sedikit.
         $lantaiMaks = max(1, min(self::LANTAI_MAKS[$tipe], (int) floor($totalLantaiMaks / $tapak + 1e-9)));
         $lantai = $asumsi['lantai'] !== null ? max(1, min($lantaiMaks, (int) $asumsi['lantai'])) : $lantaiMaks;
         $luasLantai = min($tapak * $lantai, $totalLantaiMaks);
@@ -317,10 +379,12 @@ class KapasitasLahan
         ];
     }
 
-    /** Efisiensi lantai untuk hitungan cadangan (lahan terlalu sempit untuk gedung berkoridor). */
+    /** [RUMUS] Efisiensi lantai untuk hitungan cadangan (lahan terlalu sempit untuk gedung berkoridor): 75 % luas lantai jadi unit, sisanya koridor/servis. */
     public const EFISIENSI_CADANGAN = 0.75;
 
-    /** Porsi tiap tipe unit apartemen dari asumsi (jumlahnya 1). @return array{studio: float, 1br: float, 2br: float} */
+    // ===== [BAGIAN] Unit, koridor & komposisi =====
+
+    /** Porsi tiap tipe unit apartemen dari asumsi (jumlahnya 1). 1br = sisa setelah studio dan 2br. @return array{studio: float, 1br: float, 2br: float} */
     public function porsiTipe(array $asumsi): array
     {
         $studio = (float) ($asumsi['porsi_studio'] ?? self::BAWAAN['apartemen']['porsi_studio']);
@@ -329,7 +393,7 @@ class KapasitasLahan
         return ['studio' => $studio, '1br' => max(0.0, 1 - $studio - $dua), '2br' => $dua];
     }
 
-    /** Luas rata-rata satu unit apartemen menurut komposisi (m²). */
+    /** [RUMUS] Luas rata-rata satu unit apartemen menurut komposisi (m²): Σ porsi x LUAS_TIPE. Bawaan 0,3x24 + 0,5x36 + 0,2x54 = 36 m². */
     public function luasRataUnit(array $asumsi): float
     {
         $luas = 0.0;
@@ -357,6 +421,8 @@ class KapasitasLahan
     /**
      * Urutan tipe untuk $n petak unit, disebar merata mengikuti porsi (petak bersebelahan tidak menumpuk satu tipe).
      * Tiap langkah memilih tipe yang paling tertinggal dari targetnya.
+     * Contoh porsi studio 0,5 / 2br 0,5 untuk n = 4 -> studio, 2br, studio, 2br (bukan studio, studio, 2br, 2br).
+     * Dipanggil LahanController untuk menetapkan tipe tiap petak unit satu lantai (apartemen: studio/1br/2br; kos: semua 'kamar').
      *
      * @param  array<string, float>  $porsi
      * @return list<string>
@@ -374,6 +440,7 @@ class KapasitasLahan
             $pilih = null;
             $kurang = -INF;
             foreach ($porsi as $t => $p) {
+                // Selisih = target kumulatif tipe ini sampai petak ke-i dikurangi yang sudah diberikan.
                 $selisih = $p / $total * $i - $hitung[$t];
                 if ($selisih > $kurang + 1e-9) {
                     $kurang = $selisih;
@@ -390,6 +457,7 @@ class KapasitasLahan
     /**
      * Porsi lingkar gedung yang dipertahankan (0–1) supaya tapak tidak melebihi KDB. Gedung lalu "dipotong" seperti
      * huruf C/U, mirip bentuk yang dihasilkan TestFit pada lahan sempit.
+     * [RUMUS] porsi = min(1, luas lahan x KDB / luas cincin gedung keliling). Dipakai LahanController pada pola keliling dan wrap.
      */
     public static function porsiLingkar(float $luasLahan, float $kdbPersen, float $luasCincin): float
     {
@@ -403,6 +471,8 @@ class KapasitasLahan
     /**
      * Gedung berkoridor tengah yang mengikuti tepi lahan: jumlah unit = petak per lantai (geometris) x jumlah lantai.
      * Lantai dibatasi KLB (total luas lantai) dan LANTAI_MAKS; pengguna boleh memilih lebih sedikit.
+     * [RUMUS] Ini hitungan utama kos/apartemen: petak unit per lantai dihitung geometris di PostGIS oleh LahanController,
+     * lalu dikali lantai. `parkir.muat` diisi 0 di sini; controller mengisinya dari slot parkir yang benar-benar muat.
      *
      * @param  array<string, float|int|null>  $asumsi
      * @param  list<string>  $urutanTipe  tipe tiap petak di satu lantai (dari sebarTipe)
@@ -419,6 +489,7 @@ class KapasitasLahan
         $lantaiMaks = max(1, min(self::LANTAI_MAKS[$tipe], (int) floor($luasLahan * $klbPakai / $luasTapak + 1e-9)));
         $lantai = $asumsi['lantai'] !== null ? max(1, min($lantaiMaks, (int) $asumsi['lantai'])) : $lantaiMaks;
 
+        // Komposisi seluruh gedung = jumlah tiap tipe di satu lantai x jumlah lantai (semua lantai berdenah sama).
         $komposisi = array_map(fn ($n) => $n * $lantai, array_count_values($urutanTipe));
         $jumlah = $perLantai * $lantai;
 
@@ -445,6 +516,7 @@ class KapasitasLahan
      * Rumah pribadi: lantai (kosong = 2, dijepit 1–3), luas bangunan yang diminta (kosong = rekomendasi), dan tapak per lantai.
      * Rekomendasi = tapak sebesar min(batas KDB, 60% lahan setelah sempadan, 300 m²) dikali lantai, tidak melebihi batas KLB,
      * dibulatkan ke 5 m². Luas yang diminta tidak dijepit ke KDB/KLB: bila melebihi, ringkasan menandainya merah.
+     * [RUMUS] Tapak per lantai = luas diminta / lantai. Dipanggil LahanController untuk tipe 'pribadi'.
      *
      * @param  array<string, mixed>  $asumsi
      * @return array{lantai: int, lantai_maks: int, rekomendasi: float, diminta: float, tapak: float}
@@ -461,7 +533,7 @@ class KapasitasLahan
     }
 
     /**
-     * Perkiraan kasar (indikatif) jumlah kamar rumah dari total luas lantai: satu kamar tidur per 36 m² (1–10), kamar mandi
+     * [RUMUS] Perkiraan kasar (indikatif) jumlah kamar rumah dari total luas lantai: satu kamar tidur per 36 m² (1–10), kamar mandi
      * separuh kamar tidur dibulatkan ke atas, ditambah satu bila luas lantai ≥ 150 m² (1–8).
      *
      * @return array{kamar_tidur: int, kamar_mandi: int}
@@ -474,7 +546,7 @@ class KapasitasLahan
         return ['kamar_tidur' => $tidur, 'kamar_mandi' => $mandi];
     }
 
-    /** Pola yang sah untuk tipe ini; selain itu pola bawaan. */
+    /** [CADANGAN] Pola yang sah untuk tipe ini; selain itu pola bawaan (elemen pertama POLA[tipe]). */
     public static function polaSah(string $tipe, mixed $pola): string
     {
         $daftar = self::POLA[$tipe] ?? [];
@@ -482,7 +554,9 @@ class KapasitasLahan
         return is_string($pola) && in_array($pola, $daftar, true) ? $pola : ($daftar[0] ?? '');
     }
 
-    /** Jenis kendaraan parkir: motor untuk kos, mobil untuk apartemen, tidak ada untuk rumah tapak (parkir di kavling). */
+    // ===== [BAGIAN] Parkir =====
+
+    /** Jenis kendaraan parkir: motor untuk kos, mobil untuk apartemen dan rumah pribadi (carport), tidak ada untuk rumah tapak (parkir di kavling). */
     public static function jenisParkir(string $tipe): ?string
     {
         return match ($tipe) {
@@ -492,7 +566,7 @@ class KapasitasLahan
         };
     }
 
-    /** Slot parkir yang dibutuhkan: jumlah unit x rasio (motor untuk kos, mobil untuk apartemen). */
+    /** [RUMUS] Slot parkir yang dibutuhkan: ceil(jumlah unit x rasio) (motor untuk kos, mobil untuk apartemen). */
     public function butuhParkir(string $tipe, int $jumlah, array $asumsi): int
     {
         $rasio = $tipe === 'kos' ? (float) ($asumsi['rasio_motor'] ?? 0) : (float) ($asumsi['rasio_parkir'] ?? 0);
@@ -507,7 +581,8 @@ class KapasitasLahan
     }
 
     /**
-     * Ukuran efektif slot parkir yang miring `$sudut` derajat terhadap lorong (30–90; 90 = tegak lurus seperti semula).
+     * [RUMUS] Ukuran efektif slot parkir yang miring `$sudut` derajat terhadap lorong (30–90; 90 = tegak lurus seperti semula).
+     * Dipakai LahanController saat membuat petak slot parkir di PostGIS (asumsi `sudut_parkir`).
      * - pitch: jarak antar slot sepanjang lorong = lebar / sin(sudut)
      * - kedalaman: tebal satu deret tegak lurus lorong = panjang × sin + lebar × cos
      * - lorong: makin miring makin sempit (lalu lintas searah), 55–100 % dari lorong tegak lurus
@@ -518,6 +593,7 @@ class KapasitasLahan
     public static function slotMiring(float $lebar, float $panjang, float $lorong, float $sudut): array
     {
         $sudut = max(30.0, min(90.0, $sudut));
+        // Hampir tegak lurus: pakai ukuran asli supaya tidak ada galat trigonometri kecil (cos 90° ≈ 6e-17).
         if ($sudut >= 89.5) {
             return ['pitch' => $lebar, 'kedalaman' => $panjang, 'lorong' => $lorong, 'geser' => 0.0];
         }
@@ -533,7 +609,7 @@ class KapasitasLahan
     }
 
     /**
-     * Jumlah lantai gedung parkir (pola wrap): cukup untuk menampung kebutuhan, paling banyak setinggi gedung hunian.
+     * [RUMUS] Jumlah lantai gedung parkir (pola wrap): ceil(butuh / slot per lantai), paling banyak setinggi gedung hunian.
      * 0 bila satu lantai pun tidak memuat slot.
      */
     public static function lantaiParkir(int $butuh, int $slotPerLantai, int $lantaiMaks): int
@@ -546,7 +622,8 @@ class KapasitasLahan
     }
 
     /**
-     * Sisi menara (m) pada pola tower: tapak = min(90 % batas KDB, TAPAK_TOWER_MAKS, 80 % lahan setelah sempadan).
+     * [RUMUS] Sisi menara (m) pada pola tower: tapak = min(90 % batas KDB, TAPAK_TOWER_MAKS, 80 % lahan setelah sempadan).
+     * Menara dianggap persegi, jadi sisi = akar(tapak).
      */
     public static function sisiTower(float $luasLahan, float $kdbPersen, float $luasTersedia): float
     {
@@ -555,8 +632,10 @@ class KapasitasLahan
         return $tapak > 0 ? round(sqrt($tapak), 2) : 0.0;
     }
 
+    // ===== [BAGIAN] Ringkasan kepatuhan =====
+
     /**
-     * Ringkasan kepatuhan seperti tabel TestFit, dibandingkan dengan batas RDTR (atau asumsi):
+     * [RUMUS] Ringkasan kepatuhan seperti tabel TestFit, dibandingkan dengan batas RDTR (atau asumsi):
      * KDB = tapak / lahan, KLB = total lantai / lahan, KDH = taman / lahan, tinggi = lantai x tinggi per lantai.
      * `pelanggaran` berisi kunci yang melewati batas (kdb, klb, kdh, parkir) supaya UI bisa menandainya merah.
      *
@@ -569,6 +648,8 @@ class KapasitasLahan
         $klb = $luasLahan > 0 ? $luasLantai / $luasLahan : 0.0;
         $kdh = $luasLahan > 0 ? $luasTaman / $luasLahan * 100 : 0.0;
 
+        // Toleransi kecil (KDB/KDH 0,5 poin persen, KLB 0,01) supaya pembulatan geometri tidak memicu tanda merah palsu.
+        // KDH kebalikan: pelanggaran bila taman KURANG dari batas minimum.
         $langgar = [];
         if ($kdb > $kdbBatas + 0.5) {
             $langgar[] = 'kdb';
@@ -596,13 +677,15 @@ class KapasitasLahan
         ];
     }
 
-    /** Apakah jenis akses berlaku untuk tipe ini (pintu gedung tidak untuk rumah tapak). */
+    // ===== [BAGIAN] Akses (gerbang & pintu) =====
+
+    /** Apakah jenis akses berlaku untuk tipe ini (pintu gedung tidak untuk rumah tapak). Akses yang tidak berlaku dilewati LahanController. */
     public static function aksesBerlaku(string $tipe, string $jenis): bool
     {
         return in_array($jenis, self::JENIS_AKSES, true) && ! ($tipe === 'rumah' && $jenis === 'pintu');
     }
 
-    /** Lebar jalan akses dari gerbang (m): rumah = lebar jalan lingkungan, kos = 3 m (motor), apartemen = 6 m (dua arah). */
+    /** Lebar jalan akses dari gerbang (m): rumah = lebar jalan lingkungan, kos/pribadi = 3 m, apartemen = 6 m (dua arah). */
     public static function lebarAkses(string $tipe, array $asumsi): float
     {
         return match ($tipe) {
@@ -661,12 +744,13 @@ class KapasitasLahan
         return min(1.0, sqrt($luasTapak / $luasTersedia));
     }
 
-    /** @return array<string, mixed> */
-    /** Batas target jumlah yang diterima (kamar, unit, atau rumah). */
+    // ===== [BAGIAN] Target jumlah (kebalikan hitungan) =====
+
+    /** Batas target jumlah yang diterima (kamar, unit, atau rumah). Dipakai validasi `target.jumlah` di LahanController. */
     public const TARGET_MAKS = 50000;
 
     /**
-     * Satu langkah pencarian TARGET JUMLAH (kebalikan dari hitungan biasa: pengguna mengetik jumlah, ukuran menyesuaikan).
+     * [RUMUS] Satu langkah pencarian TARGET JUMLAH (kebalikan dari hitungan biasa: pengguna mengetik jumlah, ukuran menyesuaikan).
      * Logika murni; controller menjalankannya berulang (paling banyak 3 kali) di atas hasil tata letak yang sebenarnya.
      *
      * Kos dan apartemen: jumlah = unit per lantai x lantai. Lantai didahulukan: lantai paling sedikit yang cukup dipakai (lantai
@@ -726,6 +810,8 @@ class KapasitasLahan
             return ['asumsi' => $baru, 'ubah' => $ubahLantai];
         }
         $s1 = max($min, min($s0, $s1));
+        // t = seberapa jauh (0–1) ukuran rata-rata harus bergeser dari sekarang ke ukuran studio; studio naik ke arah 100 %,
+        // 2br turun ke arah 0 dengan faktor yang sama, 1br mengisi sisanya (lihat porsiTipe()).
         $t = ($s0 - $s1) / ($s0 - $min);
         $studio = (float) $asumsi['porsi_studio'];
         $dua = (float) $asumsi['porsi_2br'];
@@ -736,7 +822,8 @@ class KapasitasLahan
     }
 
     /**
-     * Rumah tapak: lebar kavling berikutnya yang dicoba untuk mencapai TARGET jumlah rumah. Jumlah kavling turun bila kavling dilebarkan,
+     * [RUMUS] Rumah tapak: lebar kavling berikutnya yang dicoba untuk mencapai TARGET jumlah rumah (pencarian biseksi berbatas).
+     * Dipanggil berulang oleh LahanController; tiap putaran kavling diukur ulang di PostGIS. Jumlah kavling turun bila kavling dilebarkan,
      * tetapi melompat-lompat, jadi dipakai pencarian dengan batas: lo = lebar terbesar yang jumlahnya masih memenuhi target,
      * hi = lebar terkecil yang jumlahnya kurang. Sebelum kedua batas diketahui, ditebak dengan perbandingan jumlah (dilebarkan bila
      * jumlah sekarang lebih dari target, dipersempit bila kurang); setelah keduanya diketahui, diambil titik tengahnya.
@@ -775,7 +862,7 @@ class KapasitasLahan
     }
 
     /**
-     * Kurangi komposisi unit per tipe sampai jumlahnya tepat $total, sebanding dengan porsi tiap tipe (sisa pembulatan diberikan ke
+     * [RUMUS] Kurangi komposisi unit per tipe sampai jumlahnya tepat $total, sebanding dengan porsi tiap tipe (sisa pembulatan diberikan ke
      * tipe dengan sisa pecahan terbesar). Komposisi yang sudah tidak lebih banyak dari $total dikembalikan apa adanya.
      *
      * @param  array<string, int>  $komposisi
@@ -807,6 +894,11 @@ class KapasitasLahan
         return $hasil;
     }
 
+    /**
+     * Hasil nol (tidak ada unit muat) dengan bentuk kunci yang sama seperti bangunan()/gedung(), supaya klien tidak perlu cabang khusus.
+     *
+     * @return array<string, mixed>
+     */
     private function kosong(string $tipe, float $tapak): array
     {
         return [

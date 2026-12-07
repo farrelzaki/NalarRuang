@@ -11,6 +11,14 @@
  * lalu dicari persegi panjang kosong terbesar (algoritma histogram, O(sel)). Hasil mengikuti kisi, jadi cukup kasar tetapi cepat.
  *
  * Berkas ini hanya mengimpor tipe, supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] Dipakai oleh: `Pages/Peta.tsx` (tombol tambah zona: `kebutuhanLuas` menentukan luas target, lalu `tempatkanZona`
+ * mencari tempatnya). Dites di `tests/js/penempatan.test.ts`.
+ * [ALUR] klik "+ Zona" -> kebutuhanLuas (KDH, slot parkir dari hasil POST /api/lahan bila sudah ada) -> tempatkanZona (kisi + histogram)
+ *        -> poligon zona baru -> state zona -> hitung ulang di server.
+ *
+ * Isi: keMeter, didalamCincin (ray casting), didalam, luasPoligonMeter, persegiTerbesar (histogram), ukurKeTarget,
+ * cariRuang, tempatkanZona, kebutuhanLuas.
  */
 import type { Polygon } from 'geojson';
 
@@ -28,11 +36,16 @@ export type PersegiMeter = { x0: number; y0: number; x1: number; y1: number };
 export const LUAS_LAYAK_MIN_M2 = 30;
 export const PORSI_LAYAK = 0.02;
 
+/** [RUMUS] Poligon [lng, lat] -> meter lokal relatif (lat0, lng0) dengan proyeksi ekuirektangular (cukup untuk lahan <= 20 ha). */
 function keMeter(g: Polygon, lat0: number, lng0: number): XY[][] {
     const kos = Math.cos(lat0 * RAD);
     return g.coordinates.map((r) => r.map(([lng, lat]) => [(lng - lng0) * RAD * R_BUMI * kos, (lat - lat0) * RAD * R_BUMI] as XY));
 }
 
+/**
+ * [RUMUS] Titik-dalam-poligon cara ray casting: tarik sinar mendatar ke kanan dari (x, y), hitung berapa sisi yang
+ * dipotong; ganjil = di dalam. Tiap sisi yang memotong membalik `isi`.
+ */
 function didalamCincin(x: number, y: number, c: XY[]): boolean {
     let isi = false;
     for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
@@ -50,7 +63,10 @@ function didalam(x: number, y: number, rings: XY[][]): boolean {
     return true;
 }
 
-/** Luas poligon (m²) dari cincin luar dikurangi lubang. */
+/**
+ * Luas poligon (m²) dari cincin luar dikurangi lubang.
+ * [RUMUS] Rumus Shoelace per cincin; lubang (cincin ke-1 dst.) dikurangkan.
+ */
 export function luasPoligonMeter(rings: XY[][]): number {
     const luas = (c: XY[]) => {
         let s = 0;
@@ -73,10 +89,14 @@ export function persegiTerbesar(kosong: boolean[][]): { r0: number; r1: number; 
     const kolom = baris ? kosong[0].length : 0;
     const tinggi = new Array<number>(kolom).fill(0);
     let terbaik: { r0: number; r1: number; c0: number; c1: number; sel: number } | null = null;
+    // [RUMUS] "Maximal rectangle": tiap baris dianggap dasar histogram, tinggi[c] = jumlah sel kosong berturut-turut ke atas
+    // di kolom c. Persegi terbesar pada histogram dicari dengan tumpukan (stack) indeks yang tingginya naik: saat batang
+    // lebih rendah datang, batang di puncak tumpukan ditutup dan luasnya = tinggi x lebar (c - kiri). Total O(baris x kolom).
     for (let r = 0; r < baris; r++) {
         for (let c = 0; c < kolom; c++) tinggi[c] = kosong[r][c] ? tinggi[c] + 1 : 0;
         const tumpukan: number[] = [];
         for (let c = 0; c <= kolom; c++) {
+            // Kolom bayangan setinggi 0 di ujung memaksa semua batang yang tersisa di tumpukan ditutup.
             const h = c === kolom ? 0 : tinggi[c];
             while (tumpukan.length && tinggi[tumpukan[tumpukan.length - 1]] >= h) {
                 const tinggiBatang = tinggi[tumpukan.pop() as number];
@@ -96,6 +116,8 @@ export function persegiTerbesar(kosong: boolean[][]): { r0: number; r1: number; 
  */
 export function ukurKeTarget(lebar: number, tinggi: number, target: number): { lebar: number; tinggi: number } {
     if (target >= lebar * tinggi || target <= 0) return { lebar, tinggi };
+    // [RUMUS] Pertahankan rasio sisi ruang (dijepit 1:3–3:1): w = sqrt(target x rasio), h = target / w; bila h tidak muat,
+    // h dipotong ke tinggi ruang dan w dihitung ulang supaya luas tetap = target.
     const rasio = Math.max(1 / 3, Math.min(3, lebar / tinggi));
     let w = Math.min(lebar, Math.sqrt(target * rasio));
     let h = target / w;
@@ -126,6 +148,7 @@ function cariRuang(lahan: XY[][], dihindari: XY[][][], sel: number, harusDi?: XY
     const minY = Math.min(...ys);
     const kolom = Math.max(1, Math.ceil((Math.max(...xs) - minX) / sel));
     const baris = Math.max(1, Math.ceil((Math.max(...ys) - minY) / sel));
+    // Sel kosong = pusat sel di dalam lahan, di dalam `harusDi` (bila ada), dan tidak di dalam zona yang dihindari.
     const kosong: boolean[][] = [];
     for (let r = 0; r < baris; r++) {
         const bar: boolean[] = [];
@@ -138,6 +161,7 @@ function cariRuang(lahan: XY[][], dihindari: XY[][][], sel: number, harusDi?: XY
     }
     const t = persegiTerbesar(kosong);
     if (!t) return null;
+    // Indeks sel -> meter; luas = jumlah sel x luas satu sel.
     return {
         persegi: { x0: minX + t.c0 * sel, y0: minY + t.r0 * sel, x1: minX + (t.c1 + 1) * sel, y1: minY + (t.r1 + 1) * sel },
         luas: t.sel * sel * sel,
@@ -151,6 +175,7 @@ function cariRuang(lahan: XY[][], dihindari: XY[][][], sel: number, harusDi?: XY
 export function tempatkanZona(lahan: Polygon, zona: ZonaPenghalang[], targetM2: number): HasilPenempatan | null {
     const cincin = lahan.coordinates[0];
     if (!cincin || cincin.length < 4) return null;
+    // Titik acuan meter = rata-rata titik cincin luar (titik penutup ikut terhitung; selisihnya tidak berarti).
     const lat0 = cincin.reduce((s, p) => s + p[1], 0) / cincin.length;
     const lng0 = cincin.reduce((s, p) => s + p[0], 0) / cincin.length;
     const kos = Math.cos(lat0 * RAD);
@@ -160,11 +185,13 @@ export function tempatkanZona(lahan: Polygon, zona: ZonaPenghalang[], targetM2: 
     // Sel dipilih supaya kisi paling banyak sekitar 70 sel pada sisi terpanjang, antara 1,5 dan 8 m.
     const sel = Math.max(1.5, Math.min(8, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 70));
     const luasLahan = luasPoligonMeter(L);
+    // [RUMUS] Ruang "layak" = maks(30 m², 2% luas lahan).
     const layak = Math.max(LUAS_LAYAK_MIN_M2, PORSI_LAYAK * luasLahan);
 
     const semua = zona.map((z) => keMeter(z.geometri, lat0, lng0));
     const terkunci = zona.flatMap((z, i) => (z.kunci ? [semua[i]] : []));
 
+    // Tahap 1: cari ruang yang tidak dipakai zona mana pun.
     let ruang = cariRuang(L, semua, sel);
     let bebas = true;
     if (!ruang || ruang.luas < layak) {
@@ -189,6 +216,7 @@ export function tempatkanZona(lahan: Polygon, zona: ZonaPenghalang[], targetM2: 
     const p0 = ruang.persegi;
     const aman = p0.x1 - p0.x0 > 2 * m + 1 && p0.y1 - p0.y0 > 2 * m + 1;
     const p = aman ? { x0: p0.x0 + m, y0: p0.y0 + m, x1: p0.x1 - m, y1: p0.y1 - m } : p0;
+    // Ukur ke luas target, letakkan di tengah ruang, lalu kembalikan meter -> [lng, lat] (7 desimal ≈ 1 cm).
     const ukuran = ukurKeTarget(p.x1 - p.x0, p.y1 - p.y0, targetM2);
     const cx = (p.x0 + p.x1) / 2;
     const cy = (p.y0 + p.y1) / 2;
@@ -229,9 +257,11 @@ const FAKTOR_LORONG = 1.6;
  * Selalu di antara batas bawah dan atas supaya hasilnya masuk akal.
  */
 export function kebutuhanLuas(jenis: JenisZonaPenempatan, k: KonteksKebutuhan): number {
+    // [RUMUS] `jepit(nilai, min, max)`: nilai dibatasi ke [min x luas lahan, max x luas lahan].
     const L = k.luasLahanM2;
     const jepit = (nilai: number, min: number, max: number) => Math.max(min * L, Math.min(max * L, nilai));
     if (jenis === 'taman') {
+        // Kekurangan KDH (persen) diubah ke m²: (batas - terpakai) / 100 x luas lahan.
         const kurang = k.kdhBatas != null && k.kdhTerpakai != null && k.kdhBatas > k.kdhTerpakai ? ((k.kdhBatas - k.kdhTerpakai) / 100) * L : 0;
         return jepit(kurang > 0 ? kurang : 0.08 * L, 0.03, 0.35);
     }

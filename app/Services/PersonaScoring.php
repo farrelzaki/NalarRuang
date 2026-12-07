@@ -1,5 +1,29 @@
 <?php
 
+/*
+ * =====================================================================================================
+ * PersonaScoring — rumus skor persona  [FR-09] [FR-17] [SUBPREF] [RUMUS]
+ * =====================================================================================================
+ * Peran: SATU-SATUNYA tempat aturan penilaian persona. Logika murni (tanpa HTTP, tanpa basis data),
+ * sehingga diuji langsung di tests/Unit/PersonaScoringTest.php.
+ *
+ * Dipakai oleh:
+ *   - InspectController (Detail Lokasi: bintang titik, centang wilayah/area, kalimat kesimpulan)
+ *   - SearchController  (Top 3: PERSONA, subTerpilih, UDARA, SUB, skorCariSub, caraLama, labelGrup)
+ *   - LahanController   (Uji Lahan: PERSONA, cocokWilayah, grupJarak + SUB_BAWAAN, BATAS_WILAYAH, kesimpulanWilayah)
+ *   - DemoPetaSeeder    (SUB: menghitung d_sub per wilayah saat impor data)
+ *   - QueryParser       (urutan PERSONA)
+ *
+ * Aturan inti (SRS FR-09, 15-minute city):
+ *   Titik   -> bintang 0-3 dari jarak ke fasilitas utama: <=1,2 km = 3, <=2,5 km = 2, <=5 km = 1, lebih = 0.
+ *   Zen     -> bintang dasar dari kelas udara, dikurangi 1 (taman > 1,2 km) atau 2 (tidak ada taman <= 5 km).
+ *   Wilayah -> centang "cocok" bila fasilitas utama paling jauh 2,5 km dari batas wilayah (TBD-09).
+ *
+ * Daftar isi: konstanta (PERSONA, SUB, SUB_BAWAAN, AMBANG, UDARA), bintangJarak, bintangZen, cocokWilayah,
+ * kesimpulanTitik, subTerpilih, caraLama, grupJarak, labelGrup, bintangGabungan, bintangZona, bintangKlb,
+ * kesimpulanRincian, skorCariSub, gabungFrasa, jarakTeks, kesimpulanWilayah.
+ */
+
 namespace App\Services;
 
 /**
@@ -7,12 +31,15 @@ namespace App\Services;
  */
 class PersonaScoring
 {
+    // ===== [BAGIAN] Konstanta persona dan subpreferensi =====
+
     /** Empat persona SRS ditambah Family, Wellness, Investor (evaluasi tim, disepakati Farrel 29 Nov 2026). */
     public const PERSONA = ['commuter', 'driver', 'social_vibe', 'zen', 'family', 'wellness', 'investor'];
 
     /** Persona lama: dengan subpreferensi bawaan, perilakunya tetap seperti sebelum fase 6. */
     public const PERSONA_SRS = ['commuter', 'driver', 'social_vibe', 'zen'];
 
+    /** Nama tampilan persona di kalimat kesimpulan ("Buat gaya hidup Commuter: ..."). */
     public const LABEL = [
         'commuter' => 'Commuter',
         'driver' => 'Driver',
@@ -28,6 +55,9 @@ class PersonaScoring
      * Item dalam grup yang sama saling menggantikan (cukup salah satu terdekat, mis. moda transit atau tempat
      * ibadah); grup berbeda adalah kebutuhan terpisah yang dirata-rata. Syarat memakai {f} sebagai awalan alias
      * tabel. Item tanpa syarat (null) dihitung khusus: udara, bebas_banjir, hindari_gg, zona, kdb_klb.
+     *
+     * [SUBPREF] Klien mengirim pilihan sebagai sub[]=persona.kunci (mis. sub[]=family.sd).
+     * Contoh: commuter memilih krl + halte_tj -> satu grup "transit", cukup salah satu yang terdekat.
      */
     public const SUB = [
         'commuter' => [
@@ -103,15 +133,24 @@ class PersonaScoring
         'investor' => ['zona', 'kdb_klb', 'proyek'],
     ];
 
-    /** Zona RDTR yang dinilai untuk Investor: hunian dan campuran paling tinggi, zona lindung dan sejenisnya nol. */
+    /**
+     * [RUMUS] Zona RDTR yang dinilai untuk Investor: hunian dan campuran paling tinggi, zona lindung dan sejenisnya nol.
+     * Zona yang tidak tercantum di sini bernilai 0 (lihat bintangZona).
+     */
     private const ZONA_INVESTOR = [
         'Zona Perumahan' => 3, 'Zona Campuran' => 3, 'Zona Perdagangan dan Jasa' => 2, 'Zona Perkantoran' => 2,
         'Zona Pariwisata' => 1, 'Zona Pelayanan Umum' => 1, 'Zona Kawasan Peruntukan Industri' => 1,
     ];
 
-    /** Ambang jarak titik ke fasilitas utama, meter (15-minute city). */
+    // ===== [BAGIAN] Ambang dan tabel nilai =====
+
+    /**
+     * [RUMUS] [FR-09] Ambang jarak titik ke fasilitas utama, meter (15-minute city).
+     * Kunci = jumlah bintang, nilai = jarak maksimal. Urutan 3 -> 2 -> 1 penting untuk loop bintangJarak().
+     */
     public const AMBANG = [3 => 1200, 2 => 2500, 1 => 5000];
 
+    /** [RUMUS] Kelas kualitas udara -> bintang dasar (persona Zen dan subpreferensi "udara"). */
     public const UDARA = [
         'sehat' => 3,
         'kurang_sehat' => 2,
@@ -127,6 +166,7 @@ class PersonaScoring
         'berbahaya' => 'berbahaya',
     ];
 
+    /** Kalimat penilaian penuh (dengan tanda baca) bila fakta pendukung tidak tersedia. */
     private const FRASA = [
         3 => 'Sangat mendukung aktivitasmu!',
         2 => 'Cukup mendukung aktivitasmu.',
@@ -134,13 +174,19 @@ class PersonaScoring
         0 => 'Belum mendukung aktivitasmu, pertimbangkan lokasi lain.',
     ];
 
-    /** Bintang dari jarak (meter) ke fasilitas utama. null = data tidak lengkap. */
+    // ===== [BAGIAN] Skor titik (bintang) =====
+
+    /**
+     * [RUMUS] [FR-09] Bintang dari jarak (meter) ke fasilitas utama. null = data tidak lengkap.
+     * Contoh: 800 m -> 3, 2.000 m -> 2, 4.000 m -> 1, 6.000 m -> 0.
+     */
     public function bintangJarak(?float $meter): ?int
     {
         if ($meter === null) {
             return null;
         }
 
+        // Cek ambang terketat dulu (1,2 km), ambang pertama yang terpenuhi menentukan bintang.
         foreach (self::AMBANG as $bintang => $batas) {
             if ($meter <= $batas) {
                 return $bintang;
@@ -153,6 +199,9 @@ class PersonaScoring
     /**
      * Zen: kategori kualitas udara, dikurangi 1 bila RTH terdekat > 1,2 km (sampai 5 km),
      * dikurangi 2 bila tidak ada RTH dalam 5 km. Minimal 0.
+     *
+     * [RUMUS] [FR-09] Contoh: udara "sehat" (3) + taman 2 km -> 3 - 1 = 2 bintang.
+     * null bila kelas udara kelurahan belum ada (data tidak lengkap).
      */
     public function bintangZen(?string $kualitasUdara, ?float $meterKeRth): ?int
     {
@@ -161,6 +210,7 @@ class PersonaScoring
         }
 
         $dasar = self::UDARA[$kualitasUdara];
+        // Penalti jarak taman: > 5 km atau tidak ada = -2; > 1,2 km = -1; selain itu 0.
         $kurang = match (true) {
             $meterKeRth === null || $meterKeRth > self::AMBANG[1] => 2,
             $meterKeRth > self::AMBANG[3] => 1,
@@ -170,11 +220,13 @@ class PersonaScoring
         return max(0, $dasar - $kurang);
     }
 
-    /** Jarak maksimal fasilitas utama dari batas wilayah agar dianggap cocok (keputusan tim 23 Okt 2026, TBD-09). */
+    // ===== [BAGIAN] Skor wilayah (centang) =====
+
+    /** [RUMUS] Jarak maksimal fasilitas utama dari batas wilayah agar dianggap cocok (keputusan tim 23 Okt 2026, TBD-09). */
     public const BATAS_WILAYAH = 2500;
 
     /**
-     * Wilayah: cocok bila fasilitas utama ada di dalamnya atau paling jauh BATAS_WILAYAH m dari batasnya
+     * [RUMUS] [FR-09] Wilayah: cocok bila fasilitas utama ada di dalamnya atau paling jauh BATAS_WILAYAH m dari batasnya
      * ($meterDariBatas = 0 bila di dalam, null bila tidak ada data). Zen juga mensyaratkan udara relatif bersih atau sedang.
      */
     public function cocokWilayah(string $persona, ?float $meterDariBatas, ?string $kualitasUdara = null): bool
@@ -187,6 +239,9 @@ class PersonaScoring
         return $dekat;
     }
 
+    // ===== [BAGIAN] Kalimat kesimpulan (auto-summary) =====
+
+    /** Inti kalimat per jumlah bintang, disambung "karena <alasan>." oleh kesimpulanTitik/kesimpulanRincian. */
     private const INTI = [
         3 => 'Sangat mendukung aktivitasmu',
         2 => 'Cukup mendukung aktivitasmu',
@@ -199,6 +254,9 @@ class PersonaScoring
      * mis. "Buat gaya hidup Commuter: Cukup mendukung aktivitasmu karena terdapat Stasiun Tanjung Barat
      * yang berjarak 2 km dari lokasi."
      *
+     * [FR-17] Auto-summary per persona untuk empat persona SRS. Bintang <= 1 ditambah saran "Pertimbangkan lokasi lain."
+     * Zen juga memberi peringatan banjir (kelas sedang/tinggi) dan genangan 2020.
+     *
      * @param  array{nama?: string, meter?: int, jumlah_1km?: int, kualitas_udara?: ?string, pm25?: ?float, banjir?: ?string, genangan_2020?: bool}|null  $fakta
      */
     public function kesimpulanTitik(string $persona, int $bintang, ?array $fakta = null): string
@@ -209,6 +267,7 @@ class PersonaScoring
             return $awal.self::FRASA[$bintang];
         }
 
+        // Bintang >= 2 memakai kalimat positif ("terdapat ..."), di bawahnya kalimat netral ("... terdekat berjarak").
         $baik = $bintang >= 2;
         $jarak = self::jarakTeks($fakta['meter']);
         $nama = trim($fakta['nama'] ?? '');
@@ -242,12 +301,16 @@ class PersonaScoring
      * Subpreferensi terpilih per persona dari parameter `sub[]` berbentuk "persona.kunci" (mis. "family.sd").
      * Persona tanpa item sah memakai SUB_BAWAAN. Logika murni.
      *
+     * [SUBPREF] [BR-6] Masukan datang dari query string tiap permintaan (sub[] dari sessionStorage klien),
+     * tidak disimpan. Item yang tidak dikenal diabaikan diam-diam.
+     *
      * @return array<string, list<string>>
      */
     public static function subTerpilih(array $mentah): array
     {
         $ada = [];
         foreach ($mentah as $item) {
+            // "family.sd" -> ['family', 'sd']; array_pad mencegah error bila tidak ada titik.
             [$p, $k] = array_pad(explode('.', (string) $item, 2), 2, '');
             if (isset(self::SUB[$p][$k])) {
                 $ada[$p][$k] = true;
@@ -262,7 +325,10 @@ class PersonaScoring
         return $keluar;
     }
 
-    /** Persona lama dengan subpreferensi bawaan dihitung dengan cara lama (hasil identik dengan sebelum fase 6). */
+    /**
+     * [SUBPREF] Persona lama dengan subpreferensi bawaan dihitung dengan cara lama (hasil identik dengan sebelum fase 6).
+     * true -> pemanggil memakai bintangJarak/bintangZen/cocokWilayah; false -> jalur subpreferensi (bintangGabungan dsb.).
+     */
     public static function caraLama(string $persona, array $sub): bool
     {
         return in_array($persona, self::PERSONA_SRS, true) && $sub === self::SUB_BAWAAN[$persona];
@@ -270,6 +336,10 @@ class PersonaScoring
 
     /**
      * Kebutuhan jarak dari subpreferensi: grup => syarat SQL (item satu grup digabung dengan OR).
+     *
+     * [SUBPREF] $alias mengganti placeholder {f} ('' untuk query tanpa alias, 'f.' untuk alias tabel f).
+     * Contoh: commuter [krl, mrt] -> ['transit' => "((jenis = 'stasiun' AND ...krl) OR (... mrt))"].
+     * Item khusus (syarat null: udara, zona, dsb.) dilewati di sini.
      *
      * @return array<string, string>
      */
@@ -307,11 +377,15 @@ class PersonaScoring
      * komponen khusus (udara, zona, KDB/KLB) ikut dirata-rata bila datanya ada, lalu dibulatkan dan dikurangi
      * penalti (banjir, ganjil-genap). null bila tidak ada komponen yang bisa dinilai.
      *
+     * [RUMUS] [SUBPREF] bintang = max(0, round(rata-rata(bintang kebutuhan + komponen khusus)) - penalti).
+     * Contoh: SD 3, masjid 2, pasar 1 -> rata-rata 2 -> 2 bintang; dengan penalti banjir 1 -> 1 bintang.
+     *
      * @param  array<string, ?float>  $jarak  grup => meter (null = tidak ada dalam jangkauan)
      * @param  list<?int>  $khusus
      */
     public function bintangGabungan(array $jarak, array $khusus = [], int $penalti = 0): ?int
     {
+        // Kebutuhan yang tidak ditemukan (null) dihitung 0 bintang, bukan diabaikan.
         $nilai = array_map(fn ($m) => $this->bintangJarak($m) ?? 0, array_values($jarak));
         foreach ($khusus as $b) {
             if ($b !== null) {
@@ -325,7 +399,7 @@ class PersonaScoring
         return max(0, (int) round(array_sum($nilai) / count($nilai)) - $penalti);
     }
 
-    /** Investor: nilai zona RDTR di titik (null = di luar cakupan RDTR DKI). */
+    /** [RUMUS] [SUBPREF] Investor: nilai zona RDTR di titik (null = di luar cakupan RDTR DKI). Tabel nilai: ZONA_INVESTOR. */
     public function bintangZona(?string $zona): ?int
     {
         if ($zona === null || $zona === '') {
@@ -335,7 +409,10 @@ class PersonaScoring
         return self::ZONA_INVESTOR[$zona] ?? 0;
     }
 
-    /** Investor: KLB makin tinggi makin besar potensi bangunan (null = tidak ada data). */
+    /**
+     * [RUMUS] [SUBPREF] Investor: KLB makin tinggi makin besar potensi bangunan (null = tidak ada data).
+     * KLB >= 3,5 -> 3; >= 2,0 -> 2; >= 1,0 -> 1; di bawahnya 0.
+     */
     public function bintangKlb(?float $klb): ?int
     {
         return match (true) {
@@ -349,6 +426,7 @@ class PersonaScoring
 
     /**
      * Kalimat kesimpulan titik untuk persona baru atau subpreferensi pilihan: menyebut tiap kebutuhan terdekat.
+     * [FR-17] [SUBPREF] Dipanggil InspectController::titikSub().
      *
      * @param  list<array{label: string, nama?: ?string, meter: ?int}>  $rincian
      * @param  list<string>  $tambahan  frasa komponen khusus, mis. "zona Perumahan (RDTR DKI 2022)"
@@ -374,6 +452,10 @@ class PersonaScoring
      * dihitung seeder: tiap kebutuhan = 1 - jarak terdekat/5 km, item satu grup diambil yang terdekat; komponen
      * khusus (udara, zona, KLB) ikut dirata-rata bila datanya ada. Logika murni.
      *
+     * [RUMUS] [FR-06] [SUBPREF] Dipanggil SearchController. Contoh: SD 1 km -> 1 - 1000/5000 = 0,8;
+     * kebutuhan yang tidak ada datanya bernilai 0. Pengecualian: "udara" tetap ikut dirata-rata walau kelas udara
+     * kosong (bernilai 0), sedangkan zona dan KLB hanya ikut bila datanya ada (di luar DKI dilewati).
+     *
      * @param  array<string, float|int>  $dSub  "persona.kunci" => meter dari pusat wilayah
      */
     public function skorCariSub(string $persona, array $sub, array $dSub, ?string $udara = null, ?string $zona = null, ?float $klb = null): float
@@ -383,6 +465,7 @@ class PersonaScoring
             $g = self::SUB[$persona][$k][0] ?? null;
             if ($g !== null) {
                 $m = $dSub["{$persona}.{$k}"] ?? null;
+                // Dalam satu grup, ambil jarak terkecil (cukup salah satu item terdekat).
                 $grup[$g] = $m === null ? ($grup[$g] ?? null) : min($grup[$g] ?? INF, (float) $m);
             }
         }
@@ -399,6 +482,8 @@ class PersonaScoring
 
         return $nilai ? array_sum($nilai) / count($nilai) : 0.0;
     }
+
+    // ===== [BAGIAN] Utilitas teks =====
 
     /** "a, b dan c". */
     public static function gabungFrasa(array $bagian): string
@@ -417,6 +502,7 @@ class PersonaScoring
         return $meter < 1000 ? (int) (round($meter / 10) * 10).' m' : number_format($meter / 1000, 1, ',', '.').' km';
     }
 
+    /** [FR-17] Kalimat centang wilayah/area: "Cocok untuk gaya hidup Zen." atau "Belum cocok untuk ...". */
     public function kesimpulanWilayah(string $persona, bool $cocok): string
     {
         return ($cocok ? 'Cocok' : 'Belum cocok').' untuk gaya hidup '.self::LABEL[$persona].'.';

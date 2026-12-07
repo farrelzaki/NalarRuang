@@ -7,6 +7,16 @@
  * - Zona dari server (bawaan pola) baru menjadi "zona pengguna" begitu salah satunya ditarik, ditambah, atau dihapus.
  *
  * Koordinat ditukar sebagai GeoJSON [lng, lat] (konversi hanya di folder Map/).
+ *
+ * [FR-23] Uji Lahan: zona di dalam lahan (bangunan, parkir, taman, larangan bangun, kolam).
+ * Pemakai: Map/PetaExplorer.tsx (Uji Lahan hanya ada di mesin Leaflet; Peta.tsx memaksa Leaflet lewat prop paksaLeaflet saat panel lahan
+ * terbuka, kecuali saat pratinjau 3D di peta).
+ * [ALUR] Pengguna menarik zona -> AlatZona.kirim() -> onUbah (PetaExplorer -> props.onZonaBerubah di Pages/Peta.tsx)
+ *        -> state zonaLahan -> POST /api/lahan (zona ikut dikirim) -> server menghitung ulang kapasitas
+ *        -> respons `zona` -> AlatZona.tampilkan() menggambar ulang.
+ * Larangan bangun otomatis dari area banjir dihitung server dan hanya digambar di sini (tanpa pegangan).
+ *
+ * Isi: keLatLng/keCincin (konversi), didalam (titik dalam poligon), pusat (letak pegangan), ikon*, kelas AlatZona.
  */
 import L from 'leaflet';
 import type { FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson';
@@ -19,17 +29,25 @@ export { WARNA_ZONA };
 /** Data layer yang ikut zona (nama, kunci, sembunyi, induk); dikirim balik apa adanya saat zona berubah. */
 type MetaZona = Omit<ZonaLahan, 'jenis' | 'geometri'>;
 
+/**
+ * Zona di memori alat: cincin Leaflet (cincin[0] = luar, sisanya lubang). `idServer`: id fitur dari respons server untuk
+ * zona bawaan dan larangan otomatis; untuk zona manual = indeks urutannya di daftar (lihat tampilkan()); -1 untuk zona
+ * yang baru ditambah lewat tambah(). Hanya idServer >= 0 yang diteruskan ke onTarik.
+ */
 type Zona = { jenis: JenisZona; cincin: L.LatLng[][]; idServer: number; meta: MetaZona; /** Larangan otomatis dari area banjir: dihitung server, hanya digambar. */ otomatis?: boolean };
 
+/** Escape HTML untuk teks yang disisipkan ke ikon divIcon (nama zona bisa diketik pengguna di panel layer). */
 const esc = (t: string): string => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
 const IKON_KUNCI = '<svg class="nr-zona-geser__kunci" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 
+/** GeoJSON [lng, lat] -> L.LatLng (lat, lng). */
 function keLatLng(c: Position[][]): L.LatLng[][] {
     // Titik penutup cincin dibuang; Leaflet menutup sendiri.
     return c.map((r) => r.slice(0, -1).map(([lng, lat]) => L.latLng(lat, lng)));
 }
 
+/** L.LatLng -> GeoJSON [lng, lat], dibulatkan 7 desimal (≈ 1 cm) dan cincin ditutup lagi (titik akhir = titik awal). */
 function keCincin(c: L.LatLng[][]): Position[][] {
     return c.map((r) => {
         const p = r.map((t) => [Number(t.lng.toFixed(7)), Number(t.lat.toFixed(7))]);
@@ -37,6 +55,10 @@ function keCincin(c: L.LatLng[][]): Position[][] {
     });
 }
 
+/**
+ * [RUMUS] Titik di dalam poligon, algoritme ray casting (genap-ganjil): tarik garis mendatar dari titik ke timur,
+ * hitung berapa sisi poligon yang terpotong; ganjil = di dalam. Dihitung langsung di derajat (cukup untuk lahan kecil).
+ */
 function didalam(t: L.LatLng, poli: L.LatLng[]): boolean {
     let isi = false;
     for (let i = 0, j = poli.length - 1; i < poli.length; j = i++) {
@@ -58,6 +80,7 @@ function pusat(c: L.LatLng[][]): L.LatLng {
     const masuk = (t: L.LatLng) => didalam(t, luar) && !c.slice(1).some((lubang) => didalam(t, lubang));
     if (masuk(rata) || luar.length < 3) return rata;
 
+    // Cadangan: periksa kisi 23 × 23 titik di dalam kotak batas zona, pilih titik sah yang paling dekat ke rata-rata.
     const b = L.latLngBounds(luar);
     let terbaik: L.LatLng | null = null;
     let jarak = Infinity;
@@ -76,15 +99,18 @@ function pusat(c: L.LatLng[][]): L.LatLng {
     return terbaik ?? rata;
 }
 
+/** Ikon titik sudut zona (warna per jenis lewat kelas CSS). */
 function ikonSudut(jenis: JenisZona, pilih = false): L.DivIcon {
     const s = pilih ? 13 : 11;
     return L.divIcon({ className: `nr-zona-sudut nr-zona-sudut--${jenis}${pilih ? ' nr-zona-sudut--pilih' : ''}`, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 
+/** Ikon titik tengah sisi zona (ditarik untuk menambah sudut baru). */
 function ikonTengah(jenis: JenisZona): L.DivIcon {
     return L.divIcon({ className: `nr-zona-tengah nr-zona-tengah--${jenis}`, iconSize: [9, 9], iconAnchor: [4.5, 4.5] });
 }
 
+/** Ikon pegangan geser zona: label nama + tombol × hapus (atau ikon gembok bila zona terkunci/otomatis). */
 function ikonGeser(jenis: JenisZona, label: string, judulHapus: string, kunci: boolean, sorot: boolean): L.DivIcon {
     const aksi = kunci ? IKON_KUNCI : `<button type="button" class="nr-zona-geser__hapus" data-hapus title="${esc(judulHapus)}" aria-label="${esc(judulHapus)}">×</button>`;
     return L.divIcon({
@@ -97,11 +123,20 @@ function ikonGeser(jenis: JenisZona, label: string, judulHapus: string, kunci: b
     });
 }
 
+/** Teks antarmuka dwibahasa untuk alat zona; diisi PetaExplorer lewat tr('…', '…'). */
 export type TeksZona = { label: Record<JenisZona, string>; otomatis: string; hapus: string };
 
+/**
+ * [FR-23] Penyunting zona Uji Lahan di peta Leaflet. Dibuat sekali oleh PetaExplorer.
+ * Konstruktor:
+ * - onUbah(zona, tarik): daftar zona pengguna berubah (tarik = true selama masih ditarik, paling sering tiap 100 ms).
+ * - onTarik(idServer, cincin): zona server sedang ditarik -> LapisanKapasitas.saringZona() memudarkan isi yang keluar zona.
+ * - teks: label dwibahasa. onPilih(uid): zona dipilih/dilepas dari peta (disinkronkan ke panel layer).
+ */
 export class AlatZona {
     private grup: L.LayerGroup;
     private zona: Zona[] = [];
+    /** True bila zona sudah diubah pengguna; hanya zona manual yang dikirim balik (zona bawaan server tidak perlu dikirim). */
     private manual = false;
     private poligon: L.Polygon[] = [];
     private terakhirKirim = 0;
@@ -145,11 +180,13 @@ export class AlatZona {
         this.onPilih?.(uid);
     }
 
+    /** Ganti teks saat bahasa antarmuka berubah (berlaku pada gambar berikutnya). */
     setTeks(teks: TeksZona): void {
         this.teks = teks;
     }
 
     /**
+     * [ALUR] Dipanggil PetaExplorer setiap respons /api/lahan berganti (props.zonaLahan) atau zona manual berubah.
      * Tampilkan zona. `manual` (zona pengguna, belum dipotong) didahulukan supaya pegangan tetap di tempat yang ditarik;
      * tanpa itu dipakai zona bawaan dari server.
      */
@@ -221,17 +258,23 @@ export class AlatZona {
         if (!this.ditarik) this.gambar();
     }
 
+    /** Hapus semua zona dari peta (Uji Lahan ditutup atau lahan belum punya hasil). */
     kosongkan(): void {
         this.zona = [];
         this.manual = false;
         this.gambar();
     }
 
+    /** Lepas grup layer dari peta. */
     hancurkan(): void {
         this.grup.clearLayers();
         this.grup.remove();
     }
 
+    /**
+     * Gambar ulang semua zona: poligon garis putus-putus, titik sudut + titik tengah (hanya zona terpilih),
+     * dan pegangan geser/hapus di pusat zona. Semua event tarik dipasang di sini.
+     */
     private gambar(): void {
         this.grup.clearLayers();
         this.poligon = [];
@@ -331,6 +374,7 @@ export class AlatZona {
                     if (!z.otomatis) this.pilih(sorot ? null : z.meta.uid);
                     return;
                 }
+                // Klik tombol × : hapus zona ini lalu kirim daftar baru ke server.
                 L.DomEvent.stop(e.originalEvent);
                 this.zona.splice(i, 1);
                 this.manual = true;
@@ -340,6 +384,10 @@ export class AlatZona {
         });
     }
 
+    /**
+     * Tiap gerakan tarik: isi zona yang keluar batas langsung dipudarkan (onTarik, tanpa server),
+     * dan zona dikirim untuk dihitung ulang paling sering sekali tiap 100 ms (throttle supaya server tidak dibanjiri).
+     */
     private saatTarik(i: number): void {
         this.ditarik = true;
         this.manual = true;
@@ -352,12 +400,17 @@ export class AlatZona {
         }
     }
 
+    /** Tarikan selesai: kirim bentuk final (tarik = false) dan gambar ulang pegangan di posisi baru. */
     private akhirTarik(): void {
         this.ditarik = false;
         this.kirim(false);
         this.gambar();
     }
 
+    /**
+     * Kirim zona pengguna ke pemanggil sebagai ZonaLahan[] (GeoJSON Polygon) beserta metadata layernya.
+     * Larangan otomatis (banjir) tidak ikut dikirim: server selalu menghitungnya sendiri.
+     */
     private kirim(tarik: boolean): void {
         if (!this.manual) return;
         this.onUbah(

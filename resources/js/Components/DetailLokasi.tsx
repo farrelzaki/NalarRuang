@@ -1,9 +1,36 @@
-/** Detail Lokasi / Point Inspector (8.3–8.7, FR-08, FR-09, FR-17). Titik: bintang; wilayah: centang (SRS v1.2). */
+/**
+ * Detail Lokasi / Point Inspector (8.3–8.7, FR-08, FR-09, FR-17). Titik: bintang; wilayah: centang (SRS v1.2).
+ *
+ * [FR-08] Peran: panel kiri "Detail Lokasi" yang muncul setelah pengguna mengklik titik di peta, memilih
+ * kelurahan, atau menggambar area. Dirender Pages/Peta.tsx (`panelKiri === 'detail'`).
+ *
+ * [ALUR] klik peta / pilih wilayah / gambar area -> Peta.tsx memanggil lib/api.ts
+ *   -> [API] GET /api/inspect (?lat&lng, ?wilayah_id, atau ?area) -> InspectController + PersonaScoring (PostGIS)
+ *   -> InspectResponse disimpan sebagai state `detail` di Peta.tsx -> prop `data` komponen ini -> tampilan.
+ * Komponen ini TIDAK memanggil API sendiri; ia hanya menampilkan respons. Poligon isochrone digambar oleh Map/.
+ *
+ * Tiga jenis respons (`data.jenis_geometri`):
+ *   - 'titik'   : [FR-09] skor bintang 0-3 per persona (`stars`) + fakta fasilitas terdekat (`fakta`).
+ *   - 'wilayah' : [FR-09] centang cocok/belum per persona (`match`) untuk satu kelurahan.
+ *   - 'area'    : sama seperti wilayah, untuk poligon yang digambar pengguna (+ luas, porsi banjir).
+ *
+ * [FR-17] Kalimat "Kesimpulan Singkat" disusun DI KLIEN dari angka/fakta respons (bukan teks jadi server),
+ * agar bisa dwibahasa dan menyebut alasannya (fasilitas terdekat + jaraknya).
+ *
+ * Isi berkas:
+ *   - BadgeProfil, BarisSkor, KartuKesimpulan : potongan UI (BarisSkor & KartuKesimpulan juga dipakai PanelLahan.tsx).
+ *   - DetailLokasi                            : komponen utama (kepala panel + memuat/galat/isi).
+ *   - jarak, gabung, angkaDesimal              : format angka/teks.
+ *   - kalimatRincian, kalimatWilayahRincian   : kesimpulan bila persona punya subpreferensi [SUBPREF].
+ *   - kalimatTitik, kalimatWilayah, jarakLuar : kesimpulan titik/wilayah persona SRS (kalimatWilayah juga dipakai PanelLahan).
+ *   - RingkasanWilayah, IsiDetail             : isi panel untuk wilayah/area dan untuk semua jenis.
+ */
 import type { FaktaFasilitas, InspectResponse, Persona, RincianSub } from '@/types';
 import { teksServer, useBahasa, type Bahasa } from '@/lib/bahasa';
 import { cx, FRASA, PERSONA, PERSONA_IDS, type Simbol } from '@/lib/nalar';
 import { Bintang, Ikon, Keadaan, SimbolPeta } from './Dasar';
 
+/** Lencana kecil "Profil Anda" di baris persona yang dipilih pengguna untuk sesi ini. */
 function BadgeProfil() {
     const { t } = useBahasa();
     return (
@@ -13,11 +40,21 @@ function BadgeProfil() {
     );
 }
 
+/**
+ * [FR-09] Satu baris kecocokan persona.
+ * - Titik  : kirim `score` (0-3 atau null) -> tampil bintang (komponen Bintang dari Dasar.tsx).
+ * - Wilayah: kirim `match` (boolean) -> tampil centang "Cocok" / "Belum cocok".
+ * - score null (dan tanpa match) -> "Data kurang".
+ * `sesi` = persona ini dipilih pengguna; baris lain tetap tampil tapi warnanya dipudarkan (muted).
+ * Dipakai IsiDetail (berkas ini) dan PanelLahan.tsx.
+ */
 export function BarisSkor({ persona, score, match, sesi }: { persona: Persona; score?: number | null; match?: boolean; sesi: boolean }) {
     const { t } = useBahasa();
     const info = PERSONA[persona];
+    // Mode wilayah ditentukan dari ada/tidaknya prop `match`; `kurang` = titik tanpa skor (data fasilitas tidak cukup).
     const wilayah = match !== undefined;
     const kurang = !wilayah && score == null;
+    // aria-label lengkap untuk pembaca layar, karena bintang/centang visual disembunyikan (aria-hidden).
     const label = `${info.label}, ${kurang ? t('data kurang', 'insufficient data') : wilayah ? (match ? t('cocok', 'match') : t('belum cocok', 'not a match yet')) : t(`${score} dari 3 bintang`, `${score} of 3 stars`)}${sesi ? t(', profil anda', ', your profile') : ''}`;
     return (
         <div className={cx('nr-persona-row', sesi && 'nr-persona-row--session')} role="listitem" aria-label={label}>
@@ -42,6 +79,11 @@ export function BarisSkor({ persona, score, match, sesi }: { persona: Persona; s
     );
 }
 
+/**
+ * [FR-17] Kartu "Kesimpulan Singkat": satu paragraf per persona sesi.
+ * `tidakLengkap` (dari `data_tidak_lengkap` server) menambah catatan bahwa skor bisa berubah.
+ * Dipakai IsiDetail (berkas ini) dan PanelLahan.tsx.
+ */
 export function KartuKesimpulan({ kalimat, tidakLengkap }: { kalimat: string[]; tidakLengkap?: boolean }) {
     const { t } = useBahasa();
     return (
@@ -57,6 +99,13 @@ export function KartuKesimpulan({ kalimat, tidakLengkap }: { kalimat: string[]; 
     );
 }
 
+/**
+ * Props DetailLokasi (semua dikendalikan Pages/Peta.tsx).
+ * - data   : respons /api/inspect; null selama memuat.
+ * - memuat : true selama permintaan berjalan.
+ * - galat  : pesan galat bila permintaan gagal (mis. layer tanpa data di lokasi itu).
+ * - sesi   : persona pilihan pengguna di sesi ini [BR-6] (hanya untuk menyorot baris & menyusun kesimpulan).
+ */
 type Props = {
     data: InspectResponse | null;
     memuat: boolean;
@@ -65,6 +114,7 @@ type Props = {
     onTutup: () => void;
 };
 
+/** [FR-08] Panel Detail Lokasi / Point Inspector: kepala + tombol tutup, lalu keadaan memuat/galat atau IsiDetail. */
 export function DetailLokasi({ data, memuat, galat, sesi, onTutup }: Props) {
     const { t } = useBahasa();
     return (
@@ -89,12 +139,17 @@ function jarak(meter: number, bahasa: Bahasa): string {
     return meter < 1000 ? `${Math.round(meter / 10) * 10} m` : `${(meter / 1000).toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
 }
 
+/**
+ * [FR-17] Inti kalimat kesimpulan per jumlah bintang (indeks 0..3), pasangan [Indonesia, Inggris].
+ * Versi klien dari PersonaScoring::INTI di server; ditambah "karena <alasan>" oleh kalimatTitik/kalimatRincian.
+ */
 const INTI: [string, string][] = [
     ['Belum mendukung aktivitasmu', 'Does not support your routine yet'],
     ['Mungkin kurang optimal', 'May be less than ideal'],
     ['Cukup mendukung aktivitasmu', 'Supports your routine fairly well'],
     ['Sangat mendukung aktivitasmu', 'Strongly supports your routine'],
 ];
+/** Label kategori kualitas udara (kunci dari server: sehat/kurang_sehat/tidak_sehat/berbahaya) -> teks [ID, EN]. */
 const UDARA: Record<string, [string, string]> = {
     // Kelas relatif antarkelurahan Jabodetabek, bukan ambang kesehatan mutlak (semua di atas baku mutu).
     sehat: ['relatif bersih', 'relatively clean'],
@@ -117,27 +172,33 @@ const LABEL_EN: Record<string, string> = {
     'proyek infrastruktur': 'infrastructure project',
 };
 
+/** Gabungkan daftar frasa jadi "a, b dan c" (EN: "a, b and c"). */
 function gabung(bagian: string[], en: boolean): string {
     if (bagian.length <= 1) return bagian[0] ?? '';
     return `${bagian.slice(0, -1).join(', ')} ${en ? 'and' : 'dan'} ${bagian[bagian.length - 1]}`;
 }
 
+/** Angka maksimal 1 desimal sesuai lokal bahasa (koma untuk ID, titik untuk EN). */
 const angkaDesimal = (n: number, bahasa: Bahasa) => n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: 1 });
 
 /** Kesimpulan titik persona baru/subpreferensi pilihan: tiap kebutuhan terdekat, lalu komponen khusus. */
 function kalimatRincian(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa): string {
+    // [SUBPREF] Dipakai bila server mengirim `fakta[p].rincian` (persona Family/Wellness/Investor atau sub[] non-bawaan).
     const en = bahasa === 'en';
+    // Satu frasa per kebutuhan: "<label> terdekat (<nama>) <jarak>", atau "belum ada" bila meter null (di luar jangkauan).
     const bagian = (f.rincian ?? []).map((r) => {
         const l = en ? (LABEL_EN[r.label] ?? r.label) : r.label;
         const n = r.nama ? ` (${r.nama})` : '';
         if (r.meter == null) return en ? `there is no ${l} within reach` : `belum ada ${l} dalam jangkauan`;
         return en ? `the nearest ${l}${n} is ${jarak(r.meter, bahasa)} away` : `${l} terdekat${n} ${jarak(r.meter, bahasa)}`;
     });
+    // Komponen khusus hanya ditambahkan bila field-nya ADA di respons (server hanya mengirim yang relevan untuk sub[] terpilih).
     if (f.kualitas_udara !== undefined) {
         const u = UDARA[f.kualitas_udara ?? ''] ?? ['belum diketahui', 'unknown'];
         bagian.push(en ? `the air quality is ${u[1]}` : `kualitas udara ${u[0]}`);
     }
     if (f.genangan_2020 !== undefined) {
+        // Rawan bila kelas bahaya InaRISK sedang/tinggi ATAU titik pernah tergenang banjir 2020 (BNPB).
         const rawan = f.banjir === 'sedang' || f.banjir === 'tinggi' || f.genangan_2020;
         bagian.push(rawan ? (en ? 'the spot is flood-prone or has flooded before' : 'lokasi ini rawan atau pernah tergenang banjir') : en ? 'it is outside flood-prone areas' : 'tidak berada di area rawan banjir');
     }
@@ -150,15 +211,18 @@ function kalimatRincian(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa
     }
     if (f.klb != null) bagian.push(`KLB ${angkaDesimal(f.klb, bahasa)}`);
     const label = PERSONA[p].label;
+    // Skor dijepit ke 0..3 agar indeks INTI selalu sah.
     const inti = INTI[Math.max(0, Math.min(3, s))][en ? 1 : 0];
     const alasan = bagian.length ? (en ? ` because ${gabung(bagian, en)}` : ` karena ${gabung(bagian, en)}`) : '';
     const k = en ? `For the ${label} lifestyle: ${inti}${alasan}.` : `Buat gaya hidup ${label}: ${inti}${alasan}.`;
+    // [RUMUS] 0-1 bintang dianggap kurang cocok -> tambahkan saran mencari lokasi lain.
     return s <= 1 ? k + (en ? ' Consider other locations.' : ' Pertimbangkan lokasi lain.') : k;
 }
 
 /** Kesimpulan wilayah persona baru/subpreferensi pilihan: jumlah tiap kebutuhan di kawasan atau jaraknya dari batas. */
 function kalimatWilayahRincian(p: Persona, cocok: boolean, rincian: RincianSub[], bahasa: Bahasa): string {
     const en = bahasa === 'en';
+    // [SUBPREF] Per kebutuhan: jumlah di dalam kawasan; bila nol, jarak terdekat dari batas kawasan; bila tidak ada, "belum ada".
     const bagian = rincian.map((r) => {
         const l = en ? (LABEL_EN[r.label] ?? r.label) : r.label;
         if ((r.jumlah ?? 0) > 0) return en ? `${r.jumlah} × ${l} in this area` : `${r.jumlah} ${l} di kawasan ini`;
@@ -174,14 +238,18 @@ function kalimatWilayahRincian(p: Persona, cocok: boolean, rincian: RincianSub[]
 
 /** Kesimpulan titik yang menyebut alasannya (T-033), mis. stasiun terdekat dan jaraknya. */
 function kalimatTitik(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa): string {
+    // [SUBPREF] Ada rincian per kebutuhan -> pakai format rincian.
     if (f.rincian) return kalimatRincian(p, s, f, bahasa);
     const en = bahasa === 'en';
     const label = PERSONA[p].label;
     const j = jarak(f.meter, bahasa);
     const n = f.nama?.trim();
+    // 2-3 bintang = kalimat positif ("terdapat Stasiun X ..."); 0-1 = kalimat netral ("stasiun terdekat ...").
+    // Ambang bintang ([RUMUS] <=1,2 km 3, <=2,5 km 2, <=5 km 1) dihitung server di PersonaScoring::AMBANG.
     const baik = s >= 2;
     const dalam = n ? ` (${n})` : '';
     let alasan: string;
+    // Alasan berbeda per persona SRS: Commuter=stasiun, Driver=gerbang tol, Social & Vibe=tempat aktivitas, Zen=udara+taman.
     if (p === 'commuter') {
         alasan = baik
             ? en ? `${n ? n + ' Station' : 'a station'} is ${j} away` : `terdapat Stasiun ${n || 'kereta'} yang berjarak ${j} dari lokasi`
@@ -191,6 +259,7 @@ function kalimatTitik(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa):
             ? en ? `the ${n ? n + ' toll gate' : 'nearest toll gate'} is ${j} away` : `terdapat Gerbang Tol ${n || 'terdekat'} yang berjarak ${j} dari lokasi`
             : en ? `the nearest toll gate${dalam} is ${j} away` : `gerbang tol terdekat${dalam} berjarak ${j} dari lokasi`;
     } else if (p === 'social_vibe') {
+        // Social & Vibe juga menyebut jumlah tempat aktivitas dalam radius 1 km (dihitung server).
         const k = f.jumlah_1km ?? 0;
         alasan = k > 0
             ? en ? `there are ${k} cafés, restaurants, and activity spots within 1 km, the nearest${dalam} ${j} away` : `terdapat ${k} kafe, restoran, dan tempat aktivitas dalam radius 1 km, yang terdekat${dalam} ${j}`
@@ -202,6 +271,7 @@ function kalimatTitik(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa):
     }
     const inti = INTI[Math.max(0, Math.min(3, s))][en ? 1 : 0];
     let k = en ? `For the ${label} lifestyle: ${inti} because ${alasan}.` : `Buat gaya hidup ${label}: ${inti} karena ${alasan}.`;
+    // Zen: tambahan peringatan risiko banjir (InaRISK) dan riwayat genangan 1 Jan 2020.
     if (p === 'zen' && (f.banjir === 'sedang' || f.banjir === 'tinggi')) {
         k += en ? ` Note: this spot is in a ${f.banjir === 'tinggi' ? 'high' : 'medium'} flood hazard area.` : ` Perhatikan: lokasi ini berada di area bahaya banjir kelas ${f.banjir}.`;
     }
@@ -211,10 +281,18 @@ function kalimatTitik(p: Persona, s: number, f: FaktaFasilitas, bahasa: Bahasa):
     return s <= 1 ? k + (en ? ' Consider other locations.' : ' Pertimbangkan lokasi lain.') : k;
 }
 
-/** Kesimpulan wilayah dengan jumlah fasilitas utama di dalamnya. */
+/**
+ * [FR-17] Kesimpulan wilayah dengan jumlah fasilitas utama di dalamnya.
+ * @param cocok  centang dari server (`match[p]`): fasilitas utama di dalam kawasan atau <= 2,5 km dari batas
+ *               (PersonaScoring::BATAS_WILAYAH, TBD-09).
+ * @param n      jumlah fasilitas utama di dalam kawasan (`jumlah_fasilitas[p]`).
+ * @param dekat  fasilitas terdekat di luar batas (`terdekat[p]`), untuk disebut bila n = 0.
+ * Diekspor karena dipakai juga oleh PanelLahan.tsx (Uji Lahan, FR-23).
+ */
 export function kalimatWilayah(p: Persona, cocok: boolean, n: number, bahasa: Bahasa, dekat: { nama: string; meter: number } | null = null): string {
     const en = bahasa === 'en';
     const label = PERSONA[p].label;
+    // Nama fasilitas utama tiap persona: [Indonesia, Inggris tunggal, Inggris jamak].
     const benda: Record<Persona, [string, string, string]> = {
         commuter: ['stasiun', 'station', 'stations'],
         driver: ['gerbang tol', 'toll gate', 'toll gates'],
@@ -243,7 +321,10 @@ export function kalimatWilayah(p: Persona, cocok: boolean, n: number, bahasa: Ba
     return cocok ? `Cocok untuk gaya hidup ${label}: ${isi}.` : `Belum cocok untuk gaya hidup ${label}: ${isi}${p === 'zen' && n > 0 ? ', tetapi kualitas udaranya kurang baik' : ''}.`;
 }
 
-/** "; terdekat Gerbang Tol Ciawi Selatan, 1,0 km dari batas kawasan". */
+/**
+ * Potongan kalimat fasilitas terdekat di luar kawasan, mis. "; terdekat Gerbang Tol Ciawi Selatan, 1,0 km dari batas kawasan".
+ * Commuter/Driver diberi awalan "Stasiun"/"Gerbang Tol" di depan nama.
+ */
 function jarakLuar(p: Persona, d: { nama: string; meter: number }, bahasa: Bahasa): string {
     const en = bahasa === 'en';
     const awalan: Record<Persona, [string, string]> = {
@@ -260,22 +341,30 @@ function jarakLuar(p: Persona, d: { nama: string; meter: number }, bahasa: Bahas
     return en ? `; the nearest${nama ? `, ${nama},` : ''} is ${j} from the area boundary` : `; terdekat${nama ? ` ${nama},` : ''} ${j} dari batas kawasan`;
 }
 
-/** Ringkasan fasilitas terdekat untuk panel area (sama gaya dengan ringkasan titik). */
+/**
+ * Ringkasan fasilitas terdekat untuk panel area (sama gaya dengan ringkasan titik).
+ * Baris yang mungkin muncul: luas area & kelurahan yang tercakup (khusus 'area'), fasilitas tiap persona SRS,
+ * PM2.5 rata-rata 2024, porsi area rawan banjir (khusus 'area'), dan kepadatan penduduk (khusus 'wilayah').
+ * Tidak tampil sama sekali bila server tidak mengirim `terdekat`.
+ */
 function RingkasanWilayah({ data }: { data: Extract<InspectResponse, { jenis_geometri: 'wilayah' | 'area' }> }) {
     const { t, bahasa } = useBahasa();
     if (!data.terdekat) return null;
     const baris: [Simbol, string][] = [];
     const angka = (n: number, digit = 0) => n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: digit });
     if (data.jenis_geometri === 'area') {
+        // [RUMUS] Luas >= 0,1 km² ditulis dalam km² (+ ha); lebih kecil dalam m² (+ ha). 1 ha = 10.000 m², 1 km² = 1.000.000 m².
         const luas = data.luas_m2 >= 100_000
             ? `${angka(data.luas_m2 / 1_000_000, 2)} km² (${angka(data.luas_m2 / 10_000, 1)} ha)`
             : `${angka(data.luas_m2)} m² (${angka(data.luas_m2 / 10_000, 2)} ha)`;
         baris.push(['terpilih', t(`Luas area ${luas}`, `Area size ${luas}`)]);
         if (data.kelurahan.length > 1) {
+            // `porsi` = bagian luas area yang jatuh di tiap kelurahan (0..1, dihitung server dengan ST_Intersection).
             const daftar = data.kelurahan.map((k) => `${k.nama} ${Math.round(k.porsi * 100)}%`).join(', ');
             baris.push(['terpilih', t(`Mencakup kelurahan ${daftar}`, `Covers villages ${daftar}`)]);
         }
     }
+    // Satu baris per persona: jumlah di dalam kawasan, atau (bila nol) fasilitas terdekat dan jaraknya dari batas.
     const tulis = (p: Persona, simbol: Simbol, label: [string, string]) => {
         const d = data.terdekat?.[p];
         if (!d) return;
@@ -298,6 +387,7 @@ function RingkasanWilayah({ data }: { data: Extract<InspectResponse, { jenis_geo
         baris.push(['rth', t(`Udara ${u[0]}: PM2.5 rata-rata 2024 ${pm} µg/m³ (satelit)`, `Air ${u[1]}: 2024 average PM2.5 ${pm} µg/m³ (satellite)`)]);
     }
     if (data.jenis_geometri === 'area') {
+        // [RUMUS] porsi_rawan = luas bagian area dengan indeks bahaya banjir InaRISK >= 0,50 dibagi luas area (server).
         const persen = Math.round(data.banjir.porsi_rawan * 100);
         baris.push([
             persen > 0 ? 'banjir-2' : 'banjir',
@@ -322,9 +412,16 @@ function RingkasanWilayah({ data }: { data: Extract<InspectResponse, { jenis_geo
     );
 }
 
+/**
+ * [FR-08] [FR-09] [FR-17] Isi panel: nama & alamat, daftar kecocokan SEMUA persona (persona sesi disorot),
+ * ringkasan layer (titik) atau RingkasanWilayah (wilayah/area), catatan server, lalu Kesimpulan Singkat.
+ */
 function IsiDetail({ data, sesi }: { data: InspectResponse; sesi: Persona[] }) {
     const { t, bahasa } = useBahasa();
     const titik = data.jenis_geometri === 'titik';
+    // [FR-17] Kesimpulan hanya untuk persona sesi. Urutan pilihan format:
+    //   titik  : fakta ada -> kalimatTitik (menyebut alasan); tidak ada -> frasa umum FRASA per bintang; skor null -> dilewati.
+    //   wilayah: rincian ada -> kalimatWilayahRincian [SUBPREF]; selain itu kalimatWilayah.
     const kesimpulan = sesi.map((p) => {
         const label = PERSONA[p].label;
         if (titik) {

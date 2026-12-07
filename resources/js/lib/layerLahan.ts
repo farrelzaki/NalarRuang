@@ -5,6 +5,17 @@
  * yang dikirim ke server, jadi juga nomor zona (`id`) di respons. Semua fungsi mengembalikan daftar baru.
  *
  * Berkas ini hanya mengimpor tipe (dihapus saat dijalankan), supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] Panel layer zona Uji Lahan (mirip panel layer di aplikasi desain). Jenis zona: bangunan, parkir, taman, larangan, kolam.
+ * Dipakai oleh: `Components/PanelLayerLahan.tsx` (nama, kunci, sembunyi, induk, urutan, duplikat, hapus, arah parkir),
+ * `Map/ZonaLahan.ts` (`buatUid`, `WARNA_ZONA`), `Pages/Peta.tsx` (`dariServer`, `keZonaApi`, `rapikan`, `buatUid`).
+ * Dites di `tests/js/layerLahan.test.ts`.
+ * [ALUR] zona di state (ZonaLahan, ber-uid) -> `keZonaApi` (uid -> nomor urut + prioritas) -> [API] POST /api/lahan
+ *        -> respons `zona` -> `dariServer` (zona bawaan pola -> layer yang bisa disunting).
+ *
+ * Isi: WARNA_ZONA, buatUid, dariServer, rapikan, adalahKeturunan, prioritasZona, resetTarik, keZonaApi, urutanTampil,
+ * pengubah satu/banyak layer (ubahNama, setKunci, setSembunyi, setArah, samakanArah, ...), aturInduk, hapusZona,
+ * pindahUrutan, geserPoligon, duplikatZona.
  */
 import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import type { JenisZona, ZonaLahan, ZonaLahanMasuk, ZonaLahanProps } from '@/types';
@@ -12,6 +23,7 @@ import type { JenisZona, ZonaLahan, ZonaLahanMasuk, ZonaLahanProps } from '@/typ
 /** Warna garis dan label tiap jenis zona (dipakai peta dan panel layer). */
 export const WARNA_ZONA: Record<JenisZona, string> = { bangunan: '#3b6fd8', parkir: '#4b5563', taman: '#22a35a', larangan: '#dc2626', kolam: '#1c8fd1' };
 
+// Pencacah modul: menjamin uid tetap unik walau bagian acaknya kebetulan sama.
 let hitung = 0;
 
 /** uid unik di sesi ini (cukup untuk daftar di memori; tidak disimpan ke server). */
@@ -51,6 +63,7 @@ export function rapikan(zona: ZonaLahan[]): ZonaLahan[] {
 export function adalahKeturunan(zona: ZonaLahan[], uid: string, leluhur: string): boolean {
     const peta = new Map(zona.map((z) => [z.uid, z]));
     let p = peta.get(uid)?.induk;
+    // Naik rantai induk; dibatasi `zona.length` langkah supaya data melingkar tidak membuat perulangan tanpa akhir.
     for (let langkah = 0; p !== undefined && langkah <= zona.length; langkah++) {
         if (p === leluhur) return true;
         p = peta.get(p)?.induk;
@@ -64,6 +77,8 @@ export function adalahKeturunan(zona: ZonaLahan[], uid: string, leluhur: string)
  * Hasilnya 1..n tanpa kembar, sehingga urutannya pasti.
  */
 export function prioritasZona(zona: ZonaLahan[]): number[] {
+    // [RUMUS] Urut menurun menurut (larangan, kunci, waktu tarik), seri dipecah oleh posisi di daftar; peringkat ke-0
+    // mendapat prioritas n, berikutnya n-1, dst. Server (LahanController) memakai angka ini saat zona bertumpuk.
     const urut = zona
         .map((z, i) => ({ i, larangan: z.jenis === 'larangan' ? 1 : 0, kunci: z.kunci ? 1 : 0, tarik: z.tarik ?? 0 }))
         .sort((a, b) => b.larangan - a.larangan || b.kunci - a.kunci || b.tarik - a.tarik || a.i - b.i);
@@ -84,7 +99,10 @@ export const resetTarik = (zona: ZonaLahan[]): ZonaLahan[] =>
               return sisa;
           });
 
-/** Bentuk yang dikirim ke POST /api/lahan: induk berupa nomor urut di daftar yang sama (induk yang tak ada dibuang), plus prioritas. */
+/**
+ * Bentuk yang dikirim ke POST /api/lahan: induk berupa nomor urut di daftar yang sama (induk yang tak ada dibuang), plus prioritas.
+ * [API] POST /api/lahan: dipanggil Pages/Peta.tsx saat menyusun badan permintaan hitung lahan (bidang `zona`).
+ */
 export function keZonaApi(zona: ZonaLahan[]): ZonaLahanMasuk[] {
     const nomor = new Map(zona.map((z, i) => [z.uid, i]));
     const prioritas = prioritasZona(zona);
@@ -97,6 +115,7 @@ export function keZonaApi(zona: ZonaLahan[]): ZonaLahanMasuk[] {
 /** Urutan tampil di panel: induk lalu anak-anaknya (sesuai urutan daftar), dengan kedalaman untuk lekukan. */
 export function urutanTampil(zona: ZonaLahan[]): { zona: ZonaLahan; kedalaman: number }[] {
     const ada = new Set(zona.map((z) => z.uid));
+    // Kelompokkan anak per induk (kunci undefined = akar), lalu telusuri pohon secara rekursif (depth-first).
     const anak = new Map<string | undefined, ZonaLahan[]>();
     for (const z of zona) {
         const kunci = z.induk !== undefined && ada.has(z.induk) ? z.induk : undefined;
@@ -118,8 +137,12 @@ export function urutanTampil(zona: ZonaLahan[]): { zona: ZonaLahan; kedalaman: n
     return hasil;
 }
 
+// ===== [BAGIAN] Pengubah layer (semua mengembalikan daftar baru, cocok untuk state React dan undo) =====
+
+// Terapkan `f` hanya pada layer ber-uid tertentu.
 const ubah = (zona: ZonaLahan[], uid: string, f: (z: ZonaLahan) => ZonaLahan): ZonaLahan[] => zona.map((z) => (z.uid === uid ? f(z) : z));
 
+/** Ganti nama layer (dipangkas, maks. 40 huruf); nama kosong menghapus properti `nama`. */
 export const ubahNama = (zona: ZonaLahan[], uid: string, nama: string): ZonaLahan[] =>
     ubah(zona, uid, (z) => {
         const bersih = nama.trim().slice(0, 40);
@@ -127,6 +150,7 @@ export const ubahNama = (zona: ZonaLahan[], uid: string, nama: string): ZonaLaha
         return bersih ? { ...sisa, nama: bersih } : sisa;
     });
 
+// Kunci/sembunyi satu layer. Nilai false disimpan sebagai undefined supaya properti hilang dari objek (data lebih ringkas).
 export const setKunci = (zona: ZonaLahan[], uid: string, kunci: boolean): ZonaLahan[] => ubah(zona, uid, (z) => ({ ...z, kunci: kunci || undefined }));
 
 export const setSembunyi = (zona: ZonaLahan[], uid: string, sembunyi: boolean): ZonaLahan[] => ubah(zona, uid, (z) => ({ ...z, sembunyi: sembunyi || undefined }));
@@ -195,6 +219,7 @@ export function pindahUrutan(zona: ZonaLahan[], uid: string, arah: -1 | 1): Zona
     const i = zona.findIndex((z) => z.uid === uid);
     if (i < 0) return zona;
     const induk = zona[i].induk;
+    // Cari saudara terdekat (induk sama) ke arah yang diminta, lalu tukar posisi; layer lain dilompati.
     for (let j = i + arah; j >= 0 && j < zona.length; j += arah) {
         if (zona[j].induk === induk) {
             const baru = [...zona];

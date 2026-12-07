@@ -1,4 +1,14 @@
 /** Landing page (FR-22, UI06). Urutan seksi design-system.md bagian 10. */
+/*
+ * [FR-22] Halaman Inertia untuk rute "/" (routes/web.php: Route::inertia('/', 'Landing')).
+ * Halaman statis: tidak memanggil API apa pun dan tidak membaca/menyimpan persona. Semua tombol
+ * "Buka Peta" mengarah ke /peta (Pages/Peta.tsx), tempat dialog persona [FR-13] muncul.
+ *
+ * Isi halaman disusun dari komponen di Components/Landing/Seksi.tsx. Urutan seksi (cari id-nya dengan Find):
+ *   Hero -> #visi (Visi & Misi) -> #persona -> #fitur -> #layer (enam layer [FR-03]) -> Sumber Data [DATA]
+ *   -> #cara-kerja -> #coba (Coba Sekarang) -> #faq -> BandCTA (ajakan + footer) -> menu layar penuh.
+ * Semua teks dwibahasa lewat t('Indonesia', 'English') dari lib/bahasa.
+ */
 import { Head } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -21,6 +31,7 @@ import { useBahasa } from '@/lib/bahasa';
 import { useScrollReveal } from '@/lib/gerak';
 import { PERSONA } from '@/lib/nalar';
 
+// Isi menu layar penuh (tombol MENU di hero): [label Indonesia, label Inggris, jangkar seksi].
 const MENU: [string, string, string][] = [
     ['Visi & Misi', 'Vision & Mission', '#visi'],
     ['Persona', 'Personas', '#persona'],
@@ -30,12 +41,15 @@ const MENU: [string, string, string][] = [
     ['FAQ', 'FAQ', '#faq'],
 ];
 
+/** Komponen halaman landing. State lokal hanya `menu` (menu layar penuh terbuka/tertutup). */
 export default function Landing() {
     const { t } = useBahasa();
     const [menu, setMenu] = useState(false);
     const halaman = useRef<HTMLDivElement>(null);
+    // Animasi muncul saat digulir (lib/gerak.ts) untuk elemen di dalam halaman.
     useScrollReveal(halaman);
 
+    // Pasang tema "editorial" (palet krem/navy landing) di <html> selama halaman ini tampil; dilepas saat pindah ke /peta.
     useEffect(() => {
         document.documentElement.dataset.theme = 'editorial';
         return () => {
@@ -99,6 +113,7 @@ export default function Landing() {
                             )}
                         </p>
                     </div>
+                    {/* Empat kartu persona awal (deskripsi diambil dari PERSONA di lib/nalar agar sama dengan di peta). */}
                     <div className="ed-persona-row" data-gerak="kipas">
                         <KartuFotoPersona indeks={0} jumlah={4} nama="Commuter" desc={t(PERSONA.commuter.desc)} src="/images/landing-page-card-commuter.jpg" />
                         <KartuFotoPersona indeks={1} jumlah={4} nama="Driver" desc={t(PERSONA.driver.desc)} src="/images/landing-page-card-driver.jpeg" />
@@ -116,6 +131,7 @@ export default function Landing() {
                     </div>
                 </section>
 
+                {/* [FR-03] Pengenalan enam layer peta; tile bertanda `lapis` adalah contoh isi dari layer tersebut. */}
                 <section className="ed-sec ed-layer-sec" id="layer">
                     <div>
                         <h2 className="ed-title" style={{ fontSize: 64, lineHeight: '61px' }}>
@@ -152,6 +168,7 @@ export default function Landing() {
                     />
                 </section>
 
+                {/* [DATA] Daftar sumber data terbuka (isi dari SUMBER di lib/nalar). */}
                 <section className="ed-sec">
                     <StripSumberData />
                 </section>
@@ -187,6 +204,8 @@ export default function Landing() {
 
                 <CobaSekarang />
 
+                {/* FAQ. Jawaban skor bintang merangkum [FR-09] (<=1,2 km = 3, <=2,5 km = 2, <=5 km = 1);
+                    jawaban preferensi merangkum [BR-6] (persona hanya di sesi peramban). Paragraf dipisah "\n\n". */}
                 <section className="ed-sec ed-faq-sec" id="faq">
                     <div>
                         <div className="ed-eyebrow" style={{ color: 'var(--faq-eyebrow)' }}>
@@ -303,6 +322,7 @@ export default function Landing() {
 
                 <BandCTA />
 
+                {/* Menu layar penuh: tautan jangkar ke tiap seksi + Buka Peta; klik tautan sekaligus menutup menu. */}
                 {menu && (
                     <div className="ed-menu" role="dialog" aria-modal="true" aria-label="Menu">
                         <button type="button" className="ed-menu__tutup" aria-label={t('Tutup menu', 'Close menu')} onClick={() => setMenu(false)}>

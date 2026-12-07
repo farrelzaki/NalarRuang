@@ -4,6 +4,13 @@
  *
  * Peta dasar: OpenFreeMap (tile vektor OpenStreetMap, gratis, tanpa kunci API, tanpa kuota).
  * Tanpa WebGL atau dengan `?mesin=leaflet`, aplikasi memakai peta Leaflet.
+ *
+ * [FR-01] Penyedia basemap vektor. [CADANGAN] Menentukan kapan MapLibre boleh dipakai dan gagal dengan jelas
+ * (Promise ditolak) supaya PetaPilihan bisa beralih ke Leaflet.
+ * Dipakai oleh: PetaPilihan.tsx dan Pages/Peta.tsx (mapLibreBolehDipakai), PetaMapLibre.tsx (muatMapLibre, GAYA_PETA),
+ * PetaExplorer.tsx (muatPluginLeaflet, GAYA_PETA: basemap Positron di dalam Leaflet).
+ *
+ * Isi: webglAda, mapLibreBolehDipakai, muatMapLibre (pemuat CDN + cache Promise), muatPluginLeaflet.
  */
 
 export const VERSI_MAPLIBRE = '5.24.0';
@@ -16,6 +23,7 @@ export const GAYA_PETA = 'https://tiles.openfreemap.org/styles/positron';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type MapLibreGL = any;
 
+/** [CADANGAN] True bila browser bisa membuat konteks WebGL 2 atau 1 (syarat MapLibre). Galat apa pun dianggap tidak ada. */
 export function webglAda(): boolean {
     try {
         const c = document.createElement('canvas');
@@ -34,17 +42,26 @@ function mesinDariUrl(): string | null {
     }
 }
 
+/** Syarat memakai MapLibre: tidak dipaksa Leaflet lewat URL dan WebGL tersedia. */
 export function mapLibreBolehDipakai(): boolean {
     return mesinDariUrl() !== 'leaflet' && webglAda();
 }
 
+// Cache Promise: banyak pemanggil (mis. remount komponen) hanya memicu satu unduhan skrip.
 let janji: Promise<MapLibreGL> | null = null;
 
+/**
+ * Memuat CSS + JS MapLibre GL dari CDN jsDelivr satu kali, lalu mengembalikan objek global `maplibregl`.
+ * @param batasMs batas waktu muat (bawaan 15 detik); lewat dari itu Promise ditolak.
+ * Efek samping: menambah <link> dan <script> ke <head>.
+ * [CADANGAN] Promise ditolak bila waktu habis / CDN gagal / objek global tidak ada -> pemanggil beralih ke Leaflet.
+ */
 export function muatMapLibre(batasMs = 15000): Promise<MapLibreGL> {
     const w = window as unknown as { maplibregl?: MapLibreGL };
     if (w.maplibregl) return Promise.resolve(w.maplibregl);
     if (janji) return janji;
     janji = new Promise<MapLibreGL>((selesai, gagal) => {
+        // CSS cukup dipasang sekali (ditandai data-nr-maplibre).
         if (!document.querySelector('link[data-nr-maplibre]')) {
             const css = document.createElement('link');
             css.rel = 'stylesheet';
@@ -67,6 +84,7 @@ export function muatMapLibre(batasMs = 15000): Promise<MapLibreGL> {
         };
         document.head.appendChild(js);
     }).catch((e) => {
+        // Gagal: cache dikosongkan supaya percobaan berikutnya boleh mengunduh ulang, galat diteruskan ke pemanggil.
         janji = null;
         throw e;
     });
@@ -87,6 +105,7 @@ let janjiPlugin: Promise<void> | null = null;
 export function muatPluginLeaflet(leaflet: any, batasMs = 15000): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as unknown as { L?: any };
+    // Plugin sudah terpasang (L.maplibreGL ada): tidak perlu memuat lagi.
     if (typeof leaflet.maplibreGL === 'function') return Promise.resolve();
     if (janjiPlugin) return janjiPlugin;
     janjiPlugin = muatMapLibre(batasMs)
@@ -111,6 +130,7 @@ export function muatPluginLeaflet(leaflet: any, batasMs = 15000): Promise<void> 
                 }),
         )
         .catch((e) => {
+            // [CADANGAN] Pemanggil (PetaExplorer) menangkap galat ini lalu memakai ubin OSM raster.
             janjiPlugin = null;
             throw e;
         });

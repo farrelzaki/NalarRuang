@@ -1,4 +1,8 @@
 // Tes logika murni simpanan per tab Uji Lahan dan simpanan sesi browser. Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/simpanTab.ts (dipakai Pages/Peta.tsx): simpanan desain per tab tipe
+// (rumah/kos/apartemen/pribadi) dan simpanan sesi peramban (tulisSesi/bacaSesi).
+// [BR-6] Simpanan hanya di sessionStorage; tes memastikan persona tidak ikut tertulis.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ambilBagian, bacaSesi, gantiTipe, tulisSesi } from '../../resources/js/lib/simpanTab.ts';
@@ -21,6 +25,7 @@ const snapKos = () => ({
     inti: null,
 });
 
+// Harapan: gantiTipe menyimpan tab lama, tab baru mulai dari bawaan, kembali memulihkan persis.
 test('ganti tab menyimpan tab lama dan tab baru mulai dari bawaan; kembali memulihkan persis', () => {
     const awal = snapKos();
     const keApt = gantiTipe(awal, {}, 'apartemen');
@@ -47,6 +52,7 @@ test('ganti tab menyimpan tab lama dan tab baru mulai dari bawaan; kembali memul
     assert.equal(gantiTipe(awal, {}, 'kos').snap, awal);
 });
 
+// [BR-6] Harapan: tulisSesi/bacaSesi bolak-balik sama (tab lain, mode, skema) dan teks tanpa 'persona'.
 test('simpanan sesi: tulis lalu baca kembali sama, termasuk tab lain, mode, dan skema; persona tidak ada', () => {
     const awal = snapKos();
     const { snap, simpanan } = gantiTipe(awal, {}, 'apartemen');
@@ -61,6 +67,7 @@ test('simpanan sesi: tulis lalu baca kembali sama, termasuk tab lain, mode, dan 
     assert.deepEqual(baca.skema[0].snap, awal);
 });
 
+// Harapan: sesi rusak/tanpa lahan -> null tanpa error; bagian tab/skema yang rusak dibuang, sisanya tetap.
 test('simpanan sesi rusak atau tanpa lahan diabaikan dengan aman', () => {
     assert.equal(bacaSesi(null), null);
     assert.equal(bacaSesi('bukan json'), null);

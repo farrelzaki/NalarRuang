@@ -7,6 +7,14 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 
+/*
+ * bootstrap/app.php — konfigurasi inti aplikasi Laravel 13 (pengganti Kernel lama).
+ *   withRouting   : rute halaman (web.php), rute API berawalan /api (api.php), perintah Artisan (console.php),
+ *                   dan health check bawaan Laravel di /up.
+ *   withMiddleware: HandleInertiaRequests untuk halaman; KompresiGzip untuk API; trustProxies untuk Heroku/tunnel.
+ *   withExceptions: galat di /api/* selalu dibalas JSON (bukan halaman HTML) agar klien bisa membaca `message`.
+ */
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',

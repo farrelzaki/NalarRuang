@@ -14,9 +14,20 @@
  * Tinggi dalam meter. "Pelat tipis" diberi tinggi beberapa desimeter supaya terlihat di atas tanah dan tidak berebut lapisan.
  *
  * Berkas ini hanya mengimpor tipe, supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] Tampilan 3D Uji Lahan. Dipakai oleh: `Pages/Peta.tsx` (`bangunEkstrusi` -> prop ke peta -> lapisan `fill-extrusion`
+ * di `Map/PetaMapLibre.tsx`), `Map/Lahan3D.ts` (kartu three.js: `bangunModelLahan`, `atapLimas`, `JENIS_PELAT`),
+ * `Map/GambarLahan.ts` (warna inti `WARNA_INTI` di peta 2D), tipe `Gaya3D` di BilahAlat/Pratinjau3D/EksporLahan.
+ * Dites di `tests/js/ekstrusi3d.test.ts`.
+ * [ALUR] hasil [API] POST /api/lahan (geometri_kapasitas + kapasitas.lantai + ringkasan.tinggi_lantai_m + intensitas.kdb)
+ *        -> `bangunModelLahan` (balok + atap limas) -> `bangunEkstrusi` (atap diiris bertingkat) -> FeatureCollection -> MapLibre.
+ *
+ * Isi: tipe & konstanta warna/tinggi -> geometri bantu (`persegiMinimum`, `tinggiAtap`, `atapLimas`, `irisanAtapLimas`,
+ * `poligonDari`, `skalaPoligon`) -> `bangunModelLahan` (aturan per jenis isi) -> `bangunEkstrusi` -> `kotakBatas`.
  */
 import type { Feature, FeatureCollection, Geometry, Polygon, Position } from 'geojson';
 
+/** Properti tiap fitur ekstrusi; dibaca lapisan `fill-extrusion` MapLibre (tinggi, dasar, warna) dan three.js. */
 export type PropEkstrusi = {
     jenis: string;
     /** Tinggi puncak (m). */
@@ -36,6 +47,7 @@ export type DataEkstrusi = {
     geometri_kapasitas?: { features: { geometry: Geometry | null; properties?: Record<string, unknown> | null }[] } | null;
 };
 
+// Warna unit per tipe pada gaya 'warna' (studio hijau, 1BR/kamar biru, 2BR ungu) dan palet atap.
 export const WARNA_UNIT: Record<string, string> = { studio: '#2fbf71', '1br': '#4a90e2', '2br': '#7b5cd6', kamar: '#4a90e2' };
 export const WARNA_ATAP = ['#f2994a', '#e8833a', '#f5b06b'];
 /** Warna ruang inti per fungsi (lift berisi tangga, tangga, ruang servis): peta 2D, legenda panel, dan gaya Warna unit 3D. */
@@ -74,6 +86,9 @@ const TRITISAN = 0.5;
 export function persegiMinimum(titik: [number, number][]): { pusat: [number, number]; sumbu: [number, number]; panjang: number; lebar: number } | null {
     if (titik.length < 3) return null;
     let terbaik: { pusat: [number, number]; sumbu: [number, number]; panjang: number; lebar: number; luas: number } | null = null;
+    // [RUMUS] Rotating calipers sederhana: untuk tiap sisi poligon, u = arah sisi, v = tegak lurusnya; semua titik
+    // diproyeksikan (hasil kali titik) ke u dan v -> rentang [u0,u1] x [v0,v1] = persegi pembungkus searah sisi itu.
+    // Persegi dengan luas terkecil yang dipilih. O(n²), cukup untuk denah rumah yang titiknya sedikit.
     for (let i = 0; i < titik.length; i++) {
         const [ax, ay] = titik[i];
         const [bx, by] = titik[(i + 1) % titik.length];
@@ -92,6 +107,7 @@ export function persegiMinimum(titik: [number, number][]): { pusat: [number, num
         }
         const luas = (u1 - u0) * (v1 - v0);
         if (luas <= 1e-9 || (terbaik && luas >= terbaik.luas - 1e-9)) continue;
+        // Pusat persegi dikembalikan dari koordinat (u, v) ke (x, y).
         const [ac, bc] = [(u0 + u1) / 2, (v0 + v1) / 2];
         const pusat: [number, number] = [u[0] * ac + v[0] * bc, u[1] * ac + v[1] * bc];
         terbaik = u1 - u0 >= v1 - v0 ? { pusat, sumbu: u, panjang: u1 - u0, lebar: v1 - v0, luas } : { pusat, sumbu: v, panjang: v1 - v0, lebar: u1 - u0, luas };
@@ -103,6 +119,7 @@ export function persegiMinimum(titik: [number, number][]): { pusat: [number, num
 
 /** Tinggi atap limas dari lebar rumah: kemiringan 30°, 1,5–4 m. */
 export function tinggiAtap(lebar: number): number {
+    // [RUMUS] tinggi = (lebar/2) x tan 30°, dijepit 1,5–4 m.
     return Math.min(4, Math.max(1.5, (lebar / 2) * Math.tan(Math.PI / 6)));
 }
 
@@ -118,6 +135,8 @@ export function atapLimas(titik: [number, number][]): { sudut: [number, number][
     const hp = r.panjang / 2 + TRITISAN;
     const hl = r.lebar / 2 + TRITISAN;
     const titikDi = (a: number, b: number): [number, number] => [r.pusat[0] + u[0] * a + v[0] * b, r.pusat[1] + u[1] * a + v[1] * b];
+    // [RUMUS] Bubungan = garis puncak sepanjang (panjang - lebar): keempat bidang atap bersudut sama, jadi tiap ujung
+    // bubungan berjarak setengah lebar dari sisi pendek.
     const bub = hp - hl;
     return {
         sudut: [titikDi(-hp, -hl), titikDi(hp, -hl), titikDi(hp, hl), titikDi(-hp, hl)],
@@ -134,6 +153,7 @@ export function atapLimas(titik: [number, number][]): { sudut: [number, number][
 export function irisanAtapLimas(cincin: Position[], dasar: number, langkah = 8): { cincin: Position[]; dasar: number; tinggi: number }[] {
     const titik = cincin.slice(0, -1);
     if (titik.length < 3) return [];
+    // [RUMUS] Derajat -> meter lokal relatif titik pertama: 1° bujur ≈ 111.320 m x cos(lintang), 1° lintang ≈ 110.574 m.
     const [lng0, lat0] = titik[0];
     const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
     const ky = 110574;
@@ -179,10 +199,6 @@ export function skalaPoligon(cincin: Position[][], faktor: number): Position[][]
 }
 
 /**
- * Fitur ekstrusi dari hasil Uji Lahan. `lahan` (batas yang digambar) menjadi alas tipis di bawah semuanya.
- * Urutan fitur = urutan gambar: alas, lalu pelat, lalu massa gedung.
- */
-/**
  * Gaya 3D: `realistis` = bentuk bangunan sungguhan (dinding, jendela per lantai, dak beton, atap genteng, tandon); `warna` =
  * warna per tipe unit seperti TestFit (studio/1BR/2BR/kamar). Rumah tapak dan rumah pribadi selalu berbentuk rumah.
  */
@@ -215,6 +231,7 @@ const DAK = 0.6;
 
 /** Persegi kecil seluas sisi x sisi meter di pusat cincin (untuk tandon air). */
 function kotakDiPusat(cincin: Position[], sisi: number): Position[] {
+    // Pusat = rata-rata titik sudut; setengah sisi diubah dari meter ke derajat (lihat faktor di irisanAtapLimas).
     const t = cincin.slice(0, -1);
     const [lng, lat] = t.reduce((s, p) => [s[0] + p[0] / t.length, s[1] + p[1] / t.length], [0, 0]);
     const dx = sisi / 2 / (111320 * Math.cos((lat * Math.PI) / 180));
@@ -222,8 +239,20 @@ function kotakDiPusat(cincin: Position[], sisi: number): Position[] {
     return [[lng - dx, lat - dy], [lng + dx, lat - dy], [lng + dx, lat + dy], [lng - dx, lat + dy], [lng - dx, lat - dy]];
 }
 
-/** Bentuk 3D hasil Uji Lahan sebagai balok + atap limas (lihat `ModelLahan`). */
+// ===== [BAGIAN] Model 3D dari hasil hitung: aturan tinggi & warna per jenis isi =====
+
+/**
+ * Bentuk 3D hasil Uji Lahan sebagai balok + atap limas (lihat `ModelLahan`).
+ * `lahan` (batas yang digambar) menjadi alas tipis di bawah semuanya.
+ * Urutan `prisma` = urutan gambar: alas, lalu pelat, lalu massa gedung; atap miring terpisah di `limas`.
+ * @param d hasil POST /api/lahan (bagian `DataEkstrusi`)
+ * @param lahan batas lahan yang digambar (alas tipis), boleh null
+ * @param gaya 'realistis' (bentuk bangunan) atau 'warna' (warna per tipe unit)
+ * Pemakai: `bangunEkstrusi` (MapLibre) dan `Map/Lahan3D.ts` (three.js).
+ */
 export function bangunModelLahan(d: DataEkstrusi, lahan: Polygon | null, gaya: Gaya3D = 'realistis'): ModelLahan {
+    // [RUMUS] Tinggi gedung tG = lantai x tinggi lantai (bawaan 3,2 m bila server tidak mengirim). KDB (Koefisien Dasar
+    // Bangunan, %; bawaan 60% bila tidak dikirim) dijepit 30–90% lalu jadi pecahan 0,3–0,9 untuk mengecilkan rumah di kavling.
     const tinggiLantai = d.ringkasan?.tinggi_lantai_m ?? 3.2;
     const lantai = Math.max(1, d.kapasitas.lantai || 1);
     const tG = lantai * tinggiLantai;
@@ -236,6 +265,8 @@ export function bangunModelLahan(d: DataEkstrusi, lahan: Polygon | null, gaya: G
     const massa: Feature<Polygon, PropEkstrusi>[] = [];
     const limas: LimasModel[] = [];
 
+    // Tiga kelompok fitur menentukan urutan gambar (alas -> pelat -> massa gedung); `limas` = atap miring terpisah.
+    // `tambah`: masukkan satu balok dasar..tinggi (dibulatkan cm); balok bertinggi <= dasar atau cincin rusak diabaikan.
     const tambah = (daftar: Feature<Polygon, PropEkstrusi>[], cincin: Position[][], jenis: string, tinggi: number, warna: string, dasar = 0) => {
         if (tinggi <= dasar || !cincin[0] || cincin[0].length < 4) return;
         daftar.push({ type: 'Feature', properties: { jenis, tinggi: Math.round(tinggi * 100) / 100, dasar: Math.round(dasar * 100) / 100, warna }, geometry: { type: 'Polygon', coordinates: cincin } });
@@ -258,6 +289,7 @@ export function bangunModelLahan(d: DataEkstrusi, lahan: Polygon | null, gaya: G
 
     if (lahan) datar(alas, lahan.coordinates, 'lahan');
 
+    // Tiap fitur isi hasil hitung diubah menurut `properties.jenis` (unit, koridor, inti, tapak, kavling, parkir, lobi, ...).
     let nomorUnit = 0;
     for (const f of d.geometri_kapasitas?.features ?? []) {
         const pr = f.properties ?? {};
@@ -297,6 +329,8 @@ export function bangunModelLahan(d: DataEkstrusi, lahan: Polygon | null, gaya: G
                     else tambah(massa, c, 'tapak', tG, '#3b6fd8');
                     break;
                 case 'kavling': {
+                    // [RUMUS] Rumah tapak: kavling = pekarangan datar; rumah = kavling diskalakan sqrt(KDB) per sisi,
+                    // sehingga luas rumah ≈ KDB x luas kavling.
                     datar(pelat, c, 'pekarangan');
                     rumah(skalaPoligon(c, Math.sqrt(kdb)), Number(pr.varian ?? 0));
                     break;
@@ -340,7 +374,11 @@ export function bangunModelLahan(d: DataEkstrusi, lahan: Polygon | null, gaya: G
     return { prisma: [...alas, ...pelat, ...massa], limas };
 }
 
-/** Fitur `fill-extrusion` MapLibre: balok model + atap limas yang disusun bertingkat (MapLibre hanya bisa balok tegak). */
+/**
+ * Fitur `fill-extrusion` MapLibre: balok model + atap limas yang disusun bertingkat (MapLibre hanya bisa balok tegak).
+ * Dipanggil `Pages/Peta.tsx` (useMemo) saat panel Uji Lahan terbuka, 3D di peta aktif, dan hasil + lahan sudah ada;
+ * hasilnya dioper sebagai prop `ekstrusiLahan` ke `Map/PetaMapLibre.tsx`.
+ */
 export function bangunEkstrusi(d: DataEkstrusi, lahan: Polygon | null, gaya: Gaya3D = 'realistis'): FeatureCollection<Polygon, PropEkstrusi> {
     const m = bangunModelLahan(d, lahan, gaya);
     const atap: Feature<Polygon, PropEkstrusi>[] = m.limas.flatMap((l) =>

@@ -11,6 +11,13 @@ Tepi poligon dihaluskan dengan Chaikin (evaluasi tim 29 Nov 2026: bentuk kotak-k
 
 Jalankan dari akar repo: python data/scripts/banjir_tampilan.py  (memakai cache petak banjir_inarisk.py)
 Hanya menghaluskan berkas yang sudah ada (tanpa cache petak): python data/scripts/banjir_tampilan.py --haluskan
+
+[DATA] [FR-03] Peran dalam sistem: keluaran dimuat DataNyataSeeder::banjirTampil() ke fitur_peta sebagai
+layer 'historis_risiko', jenis 'banjir_tampil' (atribut tingkat 1-3). Poligon inilah yang digambar peta dan
+dibaca InspectController / LahanController (Uji Lahan [FR-23]) lewat ST_Contains / ST_Intersects.
+
+Isi berkas: chaikin() (penghalus tepi), haluskan_berkas() (mode --haluskan), kanvas_penuh() (rakit raster dari
+cache petak banjir_inarisk.py), main() (raster -> poligon per tingkat).
 """
 import gzip
 import json
@@ -18,16 +25,20 @@ import os
 import sys
 
 BERKAS = 'data/geojson/banjir_tampilan/inarisk_tampil.geojson.gz'
-PUTARAN_HALUS = 2
+PUTARAN_HALUS = 2   # tiap putaran menggandakan jumlah titik; 2 putaran = 4x titik, cukup halus tanpa berkas raksasa
 
 
 def chaikin(cincin, putaran=PUTARAN_HALUS):
-    """Pemotongan sudut Chaikin pada cincin tertutup ([[lng, lat], ..., titik awal]); hasil tetap tertutup."""
-    titik = cincin[:-1]
+    """Pemotongan sudut Chaikin pada cincin tertutup ([[lng, lat], ..., titik awal]); hasil tetap tertutup.
+
+    [RUMUS] Tiap sisi a->b diganti dua titik: 3/4 a + 1/4 b dan 1/4 a + 3/4 b. Sudut tajam (tangga piksel)
+    terpotong sehingga tepi tampak membulat. Dipakai main() dan haluskan_berkas().
+    """
+    titik = cincin[:-1]   # buang titik penutup; ditambahkan lagi di akhir
     for _ in range(putaran):
         baru = []
         for i, a in enumerate(titik):
-            b = titik[(i + 1) % len(titik)]
+            b = titik[(i + 1) % len(titik)]   # modulo: sisi terakhir menyambung kembali ke titik pertama
             baru.append([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]])
             baru.append([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]])
         titik = baru
@@ -36,6 +47,10 @@ def chaikin(cincin, putaran=PUTARAN_HALUS):
 
 
 def haluskan_berkas():
+    """Mode --haluskan: haluskan ulang semua cincin di BERKAS yang sudah ada, tanpa perlu cache raster.
+
+    Catatan: tidak idempoten; menjalankannya dua kali akan menghaluskan dua kali (titik makin banyak).
+    """
     with gzip.open(BERKAS, 'rt', encoding='utf8') as f:
         fc = json.load(f)
     for ft in fc['features']:
@@ -45,6 +60,7 @@ def haluskan_berkas():
     print('dihaluskan', len(fc['features']), 'poligon')
 
 
+# Mode --haluskan dijalankan SEBELUM impor cv2/numpy, supaya bisa jalan di mesin tanpa OpenCV.
 if __name__ == '__main__' and '--haluskan' in sys.argv:
     haluskan_berkas()
     sys.exit(0)
@@ -52,13 +68,16 @@ if __name__ == '__main__' and '--haluskan' in sys.argv:
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
+# Pakai ulang konstanta kotak/resolusi dan pengunduh petak (beserta cache-nya) dari banjir_inarisk.py.
 sys.path.insert(0, os.path.dirname(__file__))
 from banjir_inarisk import BARAT, LUAS_MIN_PX, PETAK, RES, SELATAN, TIMUR, UTARA, ambil  # noqa: E402
 
+# [RUMUS] Tingkat kepekatan tampilan: (tingkat, indeks min inklusif, indeks maks eksklusif). Indeks < 0,50 tidak digambar.
 TINGKAT = [(1, 0.50, 0.61), (2, 0.61, 0.81), (3, 0.81, 1.01)]
 
 
 def kanvas_penuh():
+    """Rakit raster indeks banjir seluruh Jabodetabek dari petak (sama persis dengan langkah awal banjir_inarisk.main)."""
     lebar = round((TIMUR - BARAT) / RES)
     tinggi = round((UTARA - SELATAN) / RES)
     k = np.zeros((tinggi, lebar), dtype=np.float32)
@@ -79,6 +98,10 @@ def kanvas_penuh():
 
 
 def main():
+    """[ALUR] Raster -> topeng per tingkat -> kontur OpenCV (dengan lubang) -> haluskan Chaikin -> inarisk_tampil.geojson.gz.
+
+    Langkah konturnya sama dengan banjir_inarisk.main(); bedanya ambang memakai TINGKAT dan tepi dihaluskan.
+    """
     k = kanvas_penuh()
     ke_lonlat = lambda c: [[round(BARAT + (p[0][0] + 0.5) * RES, 6), round(UTARA - (p[0][1] + 0.5) * RES, 6)] for p in c]
     fitur = []
@@ -105,6 +128,7 @@ def main():
                 anak = hirarki[anak][0]
             for r in cincin:
                 r.append(r[0])
+            # Haluskan tepi luar dan lubang (evaluasi tim 29 Nov 2026).
             cincin = [chaikin(r) for r in cincin]
             fitur.append({'type': 'Feature', 'properties': {'tingkat': tingkat, 'indeks_min': lo, 'indeks_maks': min(hi, 1.0)},
                           'geometry': {'type': 'Polygon', 'coordinates': cincin}})

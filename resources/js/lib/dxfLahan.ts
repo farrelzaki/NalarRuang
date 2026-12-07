@@ -9,6 +9,14 @@
  *   Gerbang/pintu digambar sebagai titik + teks. Teks judul berisi tipe, luas, lantai, dan jumlah.
  *
  * Preferensi persona tidak ikut (SRS 5.2). Berkas ini hanya mengimpor tipe, supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] Fitur "unduh DXF" Uji Lahan. Dipakai oleh: `Pages/Peta.tsx` (`bangunDxf` -> Blob -> `simpanBerkas`, berkas `.dxf`).
+ * Dites di `tests/js/dxfLahan.test.ts`.
+ * [ALUR] hasil [API] POST /api/lahan (zona, geometri_kapasitas, akses, kapasitas) + poligon lahan -> `bangunDxf` -> teks DXF -> unduhan.
+ *
+ * Isi: tipe `DataDxf`, `keUtm48s` (proyeksi), tabel warna `WARNA`, `layerIsi`, `ascii`, `cincinDari`, `bangunDxf`.
+ * Struktur DXF: pasangan "kode grup" + nilai per baris (mis. '8' = nama layer, '10'/'20'/'30' = X/Y/Z, '62' = warna,
+ * '40' = tinggi teks, '1' = isi teks, '70' = flag).
  */
 import type { Geometry, Polygon, Position } from 'geojson';
 
@@ -27,6 +35,7 @@ const RAD = Math.PI / 180;
 
 /** Lintang/bujur WGS84 ke UTM zona 48S (EPSG:32748), meter. Rumus deret Snyder; galat di bawah 1 mm untuk Jabodetabek. */
 export function keUtm48s(lng: number, lat: number): [number, number] {
+    // [RUMUS] Elipsoid WGS84: sumbu panjang a, pepat f, faktor skala UTM k0 = 0,9996; e2/ep2 = eksentrisitas kuadrat (pertama/kedua).
     const a = 6378137;
     const f = 1 / 298.257223563;
     const k0 = 0.9996;
@@ -41,13 +50,16 @@ export function keUtm48s(lng: number, lat: number): [number, number] {
     const N = a / Math.sqrt(1 - e2 * sin * sin);
     const T = tan * tan;
     const C = ep2 * cos * cos;
+    // Meridian tengah zona 48 = 105° BT; A = selisih bujur terhadapnya (radian) dikali cos lintang.
     const A = cos * (lng - 105) * RAD;
+    // M = panjang busur meridian dari khatulistiwa sampai lintang phi (meter).
     const M =
         a *
         ((1 - e2 / 4 - (3 * e4) / 64 - (5 * e6) / 256) * phi -
             ((3 * e2) / 8 + (3 * e4) / 32 + (45 * e6) / 1024) * Math.sin(2 * phi) +
             ((15 * e4) / 256 + (45 * e6) / 1024) * Math.sin(4 * phi) -
             ((35 * e6) / 3072) * Math.sin(6 * phi));
+    // Timur palsu 500.000 m supaya koordinat X selalu positif.
     const x = k0 * N * (A + ((1 - T + C) * A ** 3) / 6 + ((5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5) / 120) + 500000;
     // Zona selatan (EPSG:32748): utara palsu 10.000.000 m untuk semua titik.
     const y = k0 * (M + N * tan * ((A * A) / 2 + ((5 - T + 9 * C + 4 * C * C) * A ** 4) / 24 + ((61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6) / 720)) + 10000000;
@@ -106,8 +118,10 @@ function ascii(s: string): string {
         .replace(/[^\x20-\x7e]/g, '');
 }
 
+// Angka koordinat ditulis 3 desimal (ketelitian 1 mm, karena satuan UTM meter).
 const n = (x: number) => x.toFixed(3);
 
+/** Semua cincin (luar + lubang) dari Polygon/MultiPolygon; geometri lain (titik, garis) diabaikan. */
 function cincinDari(g: Geometry | null): Position[][] {
     if (!g) return [];
     if (g.type === 'Polygon') return g.coordinates;
@@ -128,6 +142,8 @@ export function bangunDxf(lahan: Polygon | null, hasil: DataDxf | null, waktu: D
     let maxX = -Infinity;
     let maxY = -Infinity;
 
+    // Tulis satu cincin sebagai POLYLINE tertutup (flag 70 = 1) di layer `nama`, tiap titik jadi VERTEX dalam UTM 48S.
+    // Sekaligus memperbarui kotak batas (minX..maxY) untuk header $EXTMIN/$EXTMAX dan posisi teks judul.
     const garis = (nama: string, cincin: Position[]) => {
         const titik = cincin.slice();
         if (titik.length > 1 && titik[0][0] === titik[titik.length - 1][0] && titik[0][1] === titik[titik.length - 1][1]) titik.pop();
@@ -144,11 +160,13 @@ export function bangunDxf(lahan: Polygon | null, hasil: DataDxf | null, waktu: D
         }
         entitas.push('0', 'SEQEND', '8', nama);
     };
+    // Tulis entitas TEXT pada (x, y) meter dengan tinggi huruf `tinggi` meter.
     const teks = (nama: string, x: number, y: number, tinggi: number, isi: string) => {
         layer.add(nama);
         entitas.push('0', 'TEXT', '8', nama, '10', n(x), '20', n(y), '30', '0.0', '40', n(tinggi), '1', ascii(isi));
     };
 
+    // Urutan gambar: batas lahan (cincin luar saja) -> zona -> isi hasil hitung -> titik gerbang/pintu.
     for (const c of lahan.coordinates.slice(0, 1)) garis('NR_LAHAN', c);
     for (const z of hasil?.zona?.features ?? []) {
         const nama = `NR_ZONA_${String(z.properties?.jenis ?? 'lain').toUpperCase()}`.replace(/[^A-Z0-9_]/g, '_');
@@ -177,9 +195,12 @@ export function bangunDxf(lahan: Polygon | null, hasil: DataDxf | null, waktu: D
         ...(k?.jumlah != null ? [`${k.lantai ?? 1} lantai, ${k.jumlah} ${k.satuan ?? 'unit'}`] : []),
         `Koordinat UTM 48S (EPSG:32748), satuan meter. Dibuat ${waktu.toISOString().slice(0, 10)}. Estimasi indikatif.`,
     ];
+    // [RUMUS] Tinggi huruf = 1/60 lebar gambar, dijepit 1,5–6 m; baris pertama (judul) 1,4x lebih besar.
     const tinggi = Math.max(1.5, Math.min(6, (maxX - minX) / 60));
     baris.forEach((b, i) => teks('NR_TEKS', minX, minY - tinggi * 2 * (i + 1), i === 0 ? tinggi * 1.4 : tinggi, b));
 
+    // Kepala DXF: HEADER (versi AC1009 + luas gambar, termasuk ruang teks di bawah), TABLES (jenis garis CONTINUOUS dan
+    // daftar layer dengan warna ACI), lalu pembuka bagian ENTITIES yang diisi `entitas` di atas.
     const nama = [...layer].sort();
     const kepala = [
         '0', 'SECTION', '2', 'HEADER',

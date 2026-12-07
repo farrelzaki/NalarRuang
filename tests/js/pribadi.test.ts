@@ -1,4 +1,7 @@
 // Tes logika murni tipe Rumah pribadi di klien (3D, berkas proyek, tab, penempatan kolam). Jalankan: npm run test:js
+//
+// [FR-23] Menguji tipe 'pribadi' (Rumah pribadi) di klien lintas modul: ekstrusi3d.ts (3D, atap limas, pagar),
+// berkasLahan.ts (berkas proyek), simpanTab.ts (tab per tipe & sesi), dan penempatan.ts (luas zona kolam).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { atapLimas, bangunEkstrusi, irisanAtapLimas, persegiMinimum, TINGGI_PAGAR, tinggiAtap } from '../../resources/js/lib/ekstrusi3d.ts';
@@ -29,6 +32,7 @@ const snapPribadi = () => ({
     inti: null,
 });
 
+// Harapan: kolam dan halaman datar, pagar setinggi TINGGI_PAGAR (1,6 m), rumah setinggi lantainya.
 test('3D: kolam dan halaman datar, pagar setinggi 1,6 m, rumah setinggi lantainya', () => {
     const fc = bangunEkstrusi(
         {
@@ -50,6 +54,7 @@ test('3D: kolam dan halaman datar, pagar setinggi 1,6 m, rumah setinggi lantainy
     assert.ok(urutan.indexOf('kolam') < urutan.indexOf('pagar'));
 });
 
+// Harapan: tipe pribadi, pola tengah, zona kolam, dan asumsi rumah pribadi ikut tersimpan di berkas.
 test('berkas proyek: tipe pribadi, pola tengah, zona kolam, dan asumsi rumah pribadi ikut tersimpan', () => {
     const berkas = bungkusProyek(snapPribadi(), null, new Date('2026-11-23T10:00:00Z'))!;
     const hasil = bacaBerkas(JSON.stringify(berkas));
@@ -59,6 +64,7 @@ test('berkas proyek: tipe pribadi, pola tengah, zona kolam, dan asumsi rumah pri
     assert.deepEqual(hasil.desain, snapPribadi());
 });
 
+// Harapan: pindah tab ke pribadi lalu kembali memulihkan desain; gerbang dan pintu dibawa ke tab baru.
 test('tab: pindah ke rumah pribadi lalu kembali memulihkan desain; gerbang dan pintu dibawa ke tab baru', () => {
     const awal = snapPribadi();
     const keKos = gantiTipe(awal, {}, 'kos');
@@ -72,6 +78,7 @@ test('tab: pindah ke rumah pribadi lalu kembali memulihkan desain; gerbang dan p
     assert.equal(baca?.snap.tipe, 'pribadi');
 });
 
+// [RUMUS] Harapan: zona kolam seluas kolam yang diminta (bawaan 32 m2), dijepit 1-20% luas lahan.
 test('penempatan: zona kolam baru seluas kolam yang diminta, selain itu 32 m², dijepit 1–20% lahan', () => {
     assert.equal(kebutuhanLuas('kolam', { luasLahanM2: 1000, kolamM2: 50 }), 50);
     assert.equal(kebutuhanLuas('kolam', { luasLahanM2: 1000 }), 32);
@@ -79,6 +86,7 @@ test('penempatan: zona kolam baru seluas kolam yang diminta, selain itu 32 m², 
     assert.equal(kebutuhanLuas('kolam', { luasLahanM2: 1000, kolamM2: 0 }), 32);
 });
 
+// Harapan: persegi panjang miring 20 x 10 m ditemukan dengan sumbu di sisi panjang.
 test('persegiMinimum: persegi panjang miring 20 x 10 m ditemukan dengan sumbu sisi panjang', () => {
     const sudut = Math.PI / 6;
     const u = [Math.cos(sudut), Math.sin(sudut)];
@@ -91,6 +99,7 @@ test('persegiMinimum: persegi panjang miring 20 x 10 m ditemukan dengan sumbu si
     assert.equal(persegiMinimum([[0, 0], [1, 1]]), null);
 });
 
+// [RUMUS] Harapan: tritisan 0,5 m, bubungan = selisih sisi, tinggi dari kemiringan 30 derajat dijepit 1,5-4 m.
 test('atap limas: tritisan 0,5 m, bubungan sepanjang selisih sisi, tinggi dari kemiringan 30° dijepit 1,5–4 m', () => {
     const a = atapLimas([[0, 0], [20, 0], [20, 10], [0, 10]])!;
     const jarak = (p: [number, number], q: [number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -102,6 +111,7 @@ test('atap limas: tritisan 0,5 m, bubungan sepanjang selisih sisi, tinggi dari k
     assert.equal(tinggiAtap(40), 4);
 });
 
+// Harapan: di peta 3D rumah pribadi = dinding krem + atap limas bertingkat yang menyusut ke atas.
 test('3D peta: rumah pribadi jadi dinding krem + atap limas bertingkat yang menyusut ke atas', () => {
     const fc = bangunEkstrusi(
         { tipe: 'pribadi', kapasitas: { lantai: 2 }, ringkasan: { tinggi_lantai_m: 3.5 }, geometri_kapasitas: { features: [fitur('tapak')] } } as never,

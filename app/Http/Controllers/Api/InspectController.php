@@ -1,5 +1,38 @@
 <?php
 
+/*
+ * =====================================================================================================
+ * InspectController — Point Inspector / Detail Lokasi  [FR-08] [FR-09] [FR-17] [API] GET /api/inspect
+ * =====================================================================================================
+ * Peran: menilai SATU lokasi untuk persona yang dipilih pengguna. Ada tiga bentuk masukan:
+ *   1. Titik   (?lat=&lng=[&mode=&minutes=])  -> skor BINTANG 0-3 per persona + isochrone jangkauan.
+ *   2. Wilayah (?wilayah_id=)                 -> CENTANG cocok/belum per persona (aturan 2,5 km, TBD-09).
+ *   3. Area    (?area=lng,lat;lng,lat;...)    -> poligon gambar pengguna, dinilai seperti wilayah.
+ * Parameter bersama: persona[] (persona sesi klien) dan sub[] ("persona.kunci", subpreferensi fase 6).
+ *
+ * [ALUR] Klik peta / klik kelurahan / gambar area di Peta.tsx -> resources/js/lib/api.ts
+ *        (inspect / wilayah / area) -> rute routes/api.php -> __invoke() di sini
+ *        -> PersonaScoring (rumus bintang, kalimat) + query PostGIS ke tabel `wilayah` & `fitur_peta`
+ *        -> JSON (stars/match, fakta, kesimpulan, isochrone, zonasi) -> panel Detail Lokasi di klien.
+ *
+ * [BR-6] Persona hanya dibaca dari query string tiap permintaan; tidak ada yang disimpan di server.
+ * Konstanta FASILITAS dan SYARAT juga dipakai LahanController (Uji Lahan, FR-23).
+ *
+ * Daftar isi:
+ *   - __invoke()                 : pintu masuk, memilih titik / wilayah / area
+ *   - titik()                    : penilaian titik (bintang), banjir, zonasi, ringkasan layer
+ *   - titikSub(), terdekatSyarat(): penilaian titik untuk persona baru / subpreferensi  [SUBPREF]
+ *   - kawasanSub()               : penilaian wilayah/area untuk persona baru / subpreferensi  [SUBPREF]
+ *   - hitungIsochrone(), bangunPoligonBatasJalan(): poligon jangkauan waktu tempuh (Valhalla + PostGIS)
+ *   - terdekatDalamIsochrone()   : fasilitas terdekat di dalam isochrone
+ *   - luarCakupan(), teksZonasi(): respons titik di luar Jabodetabek, teks zonasi RDTR
+ *   - wilayah(), area()          : penilaian kelurahan dan area gambar (centang)
+ *   - namaFasilitas(), format()  : perapian nama dan jarak untuk kalimat
+ *
+ * Konvensi spasial: semua geometri disimpan SRID 4326 (derajat). Jarak dalam METER dihitung dengan
+ * cast ke ::geography; operator KNN `<->` (memakai indeks GIST) hanya untuk MENGURUTKAN yang terdekat.
+ */
+
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
@@ -22,10 +55,17 @@ use Throwable;
  */
 class InspectController extends Controller
 {
+    // ===== [BAGIAN] Konstanta: layanan isochrone, fasilitas persona, kategori bukan hunian =====
+
+    // Server publik Valhalla (FOSSGIS). /expansion = ruas jalan terjangkau; /isochrone = poligon jadi (cadangan).
     private const VALHALLA_EXPANSION = 'https://valhalla1.openstreetmap.de/expansion';
     private const VALHALLA_ISOCHRONE = 'https://valhalla1.openstreetmap.de/isochrone';
 
-    /** Fasilitas utama tiap persona: jenis di tabel fitur_peta. */
+    /**
+     * [FR-09] Fasilitas utama tiap persona: jenis di tabel fitur_peta.
+     * Jarak ke fasilitas inilah yang diubah jadi bintang oleh PersonaScoring::bintangJarak().
+     * Juga dipakai LahanController (InspectController::FASILITAS).
+     */
     public const FASILITAS = [
         'commuter' => ['stasiun'],
         'driver' => ['tol'],
@@ -36,6 +76,8 @@ class InspectController extends Controller
     /**
      * Ruang hijau untuk Zen: taman, hutan kota, lapangan seluas minimal 1.000 m² (luas_m2 dihitung DataNyataSeeder);
      * makam dan lapangan golf tidak dihitung (T-038).
+     * Berupa potongan SQL "AND ..." yang ditempel ke WHERE; untuk query dengan alias tabel `f`,
+     * pemanggil mengganti 'atribut' menjadi 'f.atribut' lewat str_replace.
      */
     public const SYARAT = [
         'zen' => "AND coalesce(atribut->>'kategori', '') NOT IN ('cemetery', 'golf_course') AND coalesce((atribut->>'luas_m2')::float, 0) >= 1000",
@@ -50,6 +92,7 @@ class InspectController extends Controller
         'perairan' => 'perairan',
     ];
 
+    /** Zona RDTR DKI 2022 yang bukan tempat tinggal; titik di zona ini diberi `catatan` peringatan. */
     private const ZONA_BUKAN_HUNIAN = [
         'Zona Badan Air',
         'Zona Pertahanan dan Keamanan',
@@ -71,15 +114,25 @@ class InspectController extends Controller
     /** Pesan untuk titik di luar batas kelurahan Jabodetabek. */
     public const LUAR_CAKUPAN = 'Di luar cakupan NalarRuang (Jabodetabek)';
 
-    /** @var array<string, list<string>> subpreferensi terpilih per persona */
+    /** @var array<string, list<string>> subpreferensi terpilih per persona [SUBPREF] */
     private array $sub = [];
 
+    /** PersonaScoring disuntik otomatis oleh service container Laravel. */
     public function __construct(private PersonaScoring $skor)
     {
     }
 
+    // ===== [BAGIAN] Pintu masuk: memilih mode titik / wilayah / area =====
+
+    /**
+     * [API] GET /api/inspect — pintu masuk tunggal (controller satu aksi).
+     * Urutan prioritas: `area` > `wilayah_id` > titik (`lat`,`lng`).
+     * Untuk titik, moda isochrone bawaan = 'auto' bila persona hanya Driver, selain itu 'pedestrian';
+     * waktu bawaan 10 menit (dibatasi 1-60 oleh validasi).
+     */
     public function __invoke(Request $request): JsonResponse
     {
+        // [BR-6] Persona datang dari query klien tiap permintaan; disaring ke daftar resmi, tidak disimpan.
         $persona = array_values(array_intersect((array) $request->query('persona', []), PersonaScoring::PERSONA));
         // Subpreferensi (fase 6, opsional): "persona.kunci"; tanpa ini persona lama dinilai persis seperti dulu.
         $this->sub = PersonaScoring::subTerpilih(array_map('strval', (array) $request->query('sub', [])));
@@ -112,9 +165,21 @@ class InspectController extends Controller
         );
     }
 
+    // ===== [BAGIAN] Penilaian TITIK (bintang 0-3) =====
+
+    /**
+     * [FR-08] [FR-09] [FR-17] Penilaian satu titik: bintang per persona, isochrone, banjir, genangan, zonasi,
+     * ringkasan layer, dan kalimat kesimpulan.
+     *
+     * @param  list<string>  $persona  persona sesi (hanya menentukan kalimat `kesimpulan`; `stars` dihitung untuk semua)
+     * @param  string  $mode  moda Valhalla: pedestrian | bicycle | auto
+     * @param  int  $minutes  batas waktu tempuh isochrone (menit)
+     */
     private function titik(float $lat, float $lng, array $persona, string $mode = 'pedestrian', int $minutes = 10): JsonResponse
     {
+        // Potongan SQL titik klik; urutan bind selalu (lng, lat) karena ST_MakePoint(x, y) = (bujur, lintang).
         $titik = 'ST_SetSRID(ST_MakePoint(?, ?), 4326)';
+        // [POSTGIS] Kelurahan yang memuat titik (ST_Contains, indeks GIST wilayah). Tidak ada = di luar Jabodetabek.
         $wilayah = DB::selectOne(
             "SELECT id, nama, kecamatan, kota, kualitas_udara, (atribut->>'pm25')::float AS pm25 FROM wilayah WHERE ST_Contains(geom, {$titik}) LIMIT 1",
             [$lng, $lat],
@@ -129,6 +194,10 @@ class InspectController extends Controller
             ? json_encode($isochrone['features'][0]['geometry'])
             : null;
 
+        // Fasilitas utama terdekat per persona SRS (stasiun, tol, POI, RTH) yang terjangkau di dalam isochrone.
+        // Catatan: selama isochrone berhasil dibuat, fasilitas di LUAR poligon tidak dihitung sama sekali (meter = null
+        // -> bintang null, bukan 0). Contoh: isochrone jalan kaki 10 mnt; stasiun 3 km tidak masuk, jadi tidak dapat 1 bintang.
+        // Jarak garis lurus tanpa batas hanya dipakai bila isochrone gagal [CADANGAN] (lihat terdekatDalamIsochrone).
         $jarak = [];
         $terdekat = [];
         foreach (self::FASILITAS as $p => $jenis) {
@@ -137,6 +206,8 @@ class InspectController extends Controller
             $terdekat[$p] = $baris;
         }
 
+        // [RUMUS] [FR-09] Bintang: <=1,2 km = 3, <=2,5 km = 2, <=5 km = 1, lebih = 0 (PersonaScoring::AMBANG).
+        // Zen memakai kualitas udara kelurahan dikurangi penalti jarak taman (bintangZen).
         $skor = [
             'commuter' => $this->skor->bintangJarak($jarak['commuter']),
             'driver' => $this->skor->bintangJarak($jarak['driver']),
@@ -144,6 +215,7 @@ class InspectController extends Controller
             'zen' => $this->skor->bintangZen($wilayah?->kualitas_udara, $jarak['zen']),
         ];
 
+        // [POSTGIS] [FR-08] Kelas bahaya banjir resmi InaRISK (data layer Historis & Risiko) di titik; bila poligon bertumpuk, ambil kelas terberat.
         $banjir = DB::selectOne(
             "SELECT atribut->>'kelas' AS kelas FROM fitur_peta WHERE jenis = 'banjir' AND ST_Contains(geom, {$titik})
              ORDER BY CASE atribut->>'kelas' WHEN 'tinggi' THEN 0 WHEN 'sedang' THEN 1 ELSE 2 END LIMIT 1",
@@ -157,23 +229,29 @@ class InspectController extends Controller
             [$lng, $lat],
         );
 
+        // [POSTGIS] Genangan nyata banjir 1 Jan 2020 (BNPB) dalam radius 100 m; cast ::geography agar satuannya meter.
         $genangan = (bool) DB::selectOne(
             "SELECT 1 AS ada FROM fitur_peta WHERE jenis = 'genangan' AND ST_DWithin(geom::geography, {$titik}::geography, 100) LIMIT 1",
             [$lng, $lat],
         );
 
+        // [POSTGIS] [FR-08] Zona RDTR DKI 2022 beserta KDB/KLB di titik (hanya ada untuk DKI Jakarta).
+        // Dipakai kartu Detail Lokasi, `catatan` zona bukan hunian, dan subpreferensi Investor zona/kdb_klb [SUBPREF].
         $zonasi = DB::selectOne(
             "SELECT atribut->>'zona' AS zona, atribut->>'kode_subzona' AS subzona, nama, (atribut->>'kdb')::float AS kdb, (atribut->>'klb')::float AS klb
              FROM fitur_peta WHERE layer_id = 'zonasi' AND ST_Intersects(geom, {$titik}) LIMIT 1",
             [$lng, $lat],
         );
 
+        // [POSTGIS] Area bukan hunian OSM (bandara, tol, makam, militer, perairan); bila bertumpuk ambil yang terkecil.
         $bukanHunian = DB::selectOne(
             "SELECT atribut->>'kategori' AS kategori, nama FROM fitur_peta WHERE layer_id = 'non_hunian' AND ST_Intersects(geom, {$titik})
              ORDER BY ST_Area(geom) LIMIT 1",
             [$lng, $lat],
         );
 
+        // [POSTGIS] Nama permukiman/perumahan terdekat dalam 400 m (ST_DWithin geography = meter),
+        // diurutkan dengan KNN `<->` (indeks GIST). Dipakai sebagai judul kartu; cadangannya "Kel. <nama>".
         $permukiman = DB::selectOne(
             "SELECT nama FROM fitur_peta WHERE layer_id = 'permukiman' AND nama IS NOT NULL
              AND ST_DWithin(geom::geography, {$titik}::geography, 400)
@@ -182,6 +260,8 @@ class InspectController extends Controller
         );
 
         // Hitung jumlah kafe/restoran (POI) yang benar-benar terjangkau di dalam area isochrone
+        // [POSTGIS] ST_Intersects dengan poligon isochrone (GeoJSON -> geometri 4326, dirapikan ST_MakeValid).
+        // [CADANGAN] Tanpa isochrone (Valhalla gagal): hitung POI dalam radius 1 km garis lurus.
         $poiSekitar = $isoGeomJson
             ? (int) DB::selectOne(
                 "SELECT count(*) AS n FROM fitur_peta WHERE jenis = 'poi' AND ST_Intersects(geom, ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)))",
@@ -217,6 +297,7 @@ class InspectController extends Controller
             [$skor[$p], $fakta[$p], $kalimatSub[$p], $jarak[$p]] = $this->titikSub($p, $lat, $lng, $isoGeomJson, $wilayah, $banjir?->kelas, $genangan, $zonasi);
         }
 
+        // [FR-17] Ringkasan layer: baris-baris singkat (stasiun, tol, kafe, banjir, genangan, zona) di kartu Detail Lokasi.
         $labelModa = match ($mode) {
             'auto' => 'berkendara',
             'bicycle' => 'bersepeda',
@@ -244,6 +325,7 @@ class InspectController extends Controller
             $ringkasan[] = ['jenis' => 'legal', 'teks' => $this->teksZonasi($zonasi)];
         }
 
+        // Peringatan bila titik jatuh di area bukan hunian (OSM) atau zona RDTR bukan hunian.
         $catatan = null;
         if ($bukanHunian) {
             $catatan = 'Titik ini berada di '.self::BUKAN_HUNIAN[$bukanHunian->kategori].($bukanHunian->nama ? " ({$bukanHunian->nama})" : '').', bukan kawasan hunian.';
@@ -251,6 +333,8 @@ class InspectController extends Controller
             $catatan = "Titik ini berada di {$zonasi->zona} menurut RDTR DKI 2022, bukan kawasan hunian.";
         }
 
+        // Bentuk respons titik mengikuti tipe InspectResponse di resources/js/types (kontrak docs/SISTEM.md bagian 2).
+        // `kesimpulan` hanya untuk persona sesi; `data_tidak_lengkap` = ada skor persona SRS yang null.
         return response()->json([
             'jenis_geometri' => 'titik',
             'nama' => $permukiman->nama ?? 'Kel. '.$wilayah->nama,
@@ -284,8 +368,10 @@ class InspectController extends Controller
         ]);
     }
 
+    // ===== [BAGIAN] Persona baru & subpreferensi (fase 6) =====
+
     /**
-     * Bintang, fakta, dan kalimat satu persona dari subpreferensinya. Tiap kebutuhan jarak = fasilitas terdekat di
+     * [FR-09] [SUBPREF] Bintang, fakta, dan kalimat satu persona dari subpreferensinya. Tiap kebutuhan jarak = fasilitas terdekat di
      * dalam jangkauan isochrone; bila tidak ada di dalamnya, yang terdekat secara garis lurus (bintangnya ikut turun).
      *
      * @return array{0: ?int, 1: ?array, 2: ?string, 3: ?float}
@@ -295,6 +381,7 @@ class InspectController extends Controller
         $sub = $this->sub[$p];
         $jarak = [];
         $rincian = [];
+        // Satu grup = satu kebutuhan (mis. "transit", "ibadah"); syarat SQL-nya dari PersonaScoring::SUB.
         foreach (PersonaScoring::grupJarak($p, $sub) as $g => $syarat) {
             $b = $this->terdekatSyarat($syarat, $lat, $lng, $iso);
             $jarak[$g] = $b?->meter;
@@ -306,6 +393,8 @@ class InspectController extends Controller
             ];
         }
 
+        // Komponen khusus (bukan jarak): $khusus = bintang tambahan yang ikut dirata-rata (udara, zona, KLB);
+        // $penalti = pengurang bintang (banjir, ganjil-genap); $tambahan = frasa untuk kalimat kesimpulan.
         $khusus = [];
         $tambahan = [];
         $penalti = 0;
@@ -319,11 +408,13 @@ class InspectController extends Controller
         if (in_array('bebas_banjir', $sub, true)) {
             $fakta['banjir'] = $banjir;
             $fakta['genangan_2020'] = $genangan;
+            // [RUMUS] Rawan = kelas InaRISK sedang/tinggi ATAU pernah tergenang 2020 -> bintang dikurangi 1.
             $rawan = in_array($banjir, ['sedang', 'tinggi'], true) || $genangan;
             $penalti += $rawan ? 1 : 0;
             $tambahan[] = $rawan ? 'lokasi ini rawan atau pernah tergenang banjir' : 'tidak berada di area rawan banjir';
         }
         if (in_array('hindari_gg', $sub, true)) {
+            // [POSTGIS] [RUMUS] Driver: ada ruas ganjil-genap dalam 300 m (geography, meter) -> bintang dikurangi 1.
             $gg = DB::selectOne(
                 "SELECT nama FROM fitur_peta WHERE jenis = 'ganjil_genap' AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, 300) LIMIT 1",
                 [$lng, $lat],
@@ -347,7 +438,9 @@ class InspectController extends Controller
             }
         }
 
+        // [RUMUS] Rata-rata bintang semua kebutuhan + komponen khusus, dibulatkan, lalu dikurangi penalti.
         $bintang = $this->skor->bintangGabungan($jarak, $khusus, $penalti);
+        // Kebutuhan pertama dijadikan "fasilitas utama" agar bentuk `fakta` sama dengan persona lama.
         $utama = $rincian[0] ?? null;
         $fakta['nama'] = $utama['nama'] ?? '';
         $fakta['meter'] = $utama['meter'] ?? 0;
@@ -356,10 +449,17 @@ class InspectController extends Controller
         return [$bintang, $fakta, $kalimat, $utama['meter'] ?? null];
     }
 
-    /** Fasilitas terdekat yang memenuhi syarat: di dalam isochrone lebih dulu, selain itu yang terdekat (maks. 10 km). */
+    /**
+     * [SUBPREF] Fasilitas terdekat yang memenuhi syarat: di dalam isochrone lebih dulu, selain itu yang terdekat (maks. 10 km).
+     *
+     * @param  string  $syarat  potongan WHERE dari PersonaScoring::grupJarak()
+     * @param  ?string  $iso  geometri isochrone (GeoJSON) atau null bila Valhalla gagal
+     * @return ?object  {nama, meter} atau null bila tidak ada dalam 10 km
+     */
     private function terdekatSyarat(string $syarat, float $lat, float $lng, ?string $iso): ?object
     {
         if ($iso !== null) {
+            // [POSTGIS] Kandidat di dalam poligon isochrone, diurutkan KNN `<->`; jarak dilaporkan dalam meter (geography).
             $b = DB::selectOne(
                 "SELECT nama, ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
                  FROM fitur_peta WHERE {$syarat} AND ST_Intersects(geom, ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)))
@@ -370,6 +470,7 @@ class InspectController extends Controller
                 return $b;
             }
         }
+        // [CADANGAN] Tidak ada di dalam isochrone (atau tanpa isochrone): terdekat garis lurus, dibatasi 10 km di bawah.
         $b = DB::selectOne(
             "SELECT nama, ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
              FROM fitur_peta WHERE {$syarat} ORDER BY geom <-> ST_SetSRID(ST_MakePoint(?, ?), 4326) LIMIT 1",
@@ -383,7 +484,11 @@ class InspectController extends Controller
      * Wilayah/area untuk persona baru atau subpreferensi pilihan: cocok bila setiap kebutuhan ada di dalam kawasan
      * atau paling jauh 2,5 km dari batasnya (aturan TBD-09 yang sama), ditambah syarat udara/banjir/zona bila dipilih.
      *
+     * [FR-09] [SUBPREF] Dipanggil wilayah() dan area().
+     *
      * @param  string  $sumber  subkueri FROM yang menghasilkan kolom `g` dengan alias `a`
+     * @param  array  $ikat  nilai bind untuk tanda `?` di $sumber (id wilayah atau GeoJSON area)
+     * @param  float  $porsiBanjir  porsi luas kawasan yang rawan banjir (0-1)
      * @return array{cocok: bool, jumlah: int, terdekat: ?array, rincian: list<array>}
      */
     private function kawasanSub(string $p, string $sumber, array $ikat, ?string $udara, float $porsiBanjir): array
@@ -394,6 +499,8 @@ class InspectController extends Controller
         $rincian = [];
         $terjauh = null;
         foreach (PersonaScoring::grupJarak($p, $sub, 'f.') as $g => $syarat) {
+            // [POSTGIS] Jumlah fasilitas di dalam kawasan (ST_Intersects), lalu yang terdekat dari batas kawasan
+            // (ST_Distance geography = meter; 0 bila di dalam), diurutkan KNN `<->`.
             $n = (int) DB::selectOne("SELECT count(*) AS n FROM fitur_peta f, {$sumber} WHERE {$syarat} AND ST_Intersects(f.geom, a.g)", $ikat)->n;
             $b = DB::selectOne(
                 "SELECT f.nama, ST_Distance(f.geom::geography, a.g::geography) AS meter FROM fitur_peta f, {$sumber}
@@ -402,9 +509,11 @@ class InspectController extends Controller
             );
             $meter = $b ? (int) round($b->meter) : null;
             $jumlah += $n;
+            // [RUMUS] Cocok hanya bila SEMUA kebutuhan paling jauh 2,5 km dari batas kawasan (BATAS_WILAYAH).
             $cocok = $cocok && $meter !== null && $meter <= PersonaScoring::BATAS_WILAYAH;
             $baris = ['grup' => $g, 'label' => PersonaScoring::labelGrup($p, $g, $sub), 'nama' => $b ? $this->namaFasilitas($p, $b->nama) : null, 'meter' => $meter, 'jumlah' => $n];
             $rincian[] = $baris;
+            // Kebutuhan yang paling jauh disimpan sebagai `terdekat` (penentu cocok/tidak); null dianggap terjauh.
             if ($terjauh === null || ($meter ?? PHP_INT_MAX) > ($terjauh['meter'] ?? PHP_INT_MAX)) {
                 $terjauh = $baris;
             }
@@ -413,6 +522,7 @@ class InspectController extends Controller
             $cocok = $cocok && in_array($udara, ['sehat', 'kurang_sehat'], true);
         }
         if (in_array('bebas_banjir', $sub, true)) {
+            // [RUMUS] Bebas banjir: kurang dari 25% luas kawasan yang rawan/pernah tergenang.
             $cocok = $cocok && $porsiBanjir < 0.25;
         }
 
@@ -424,12 +534,17 @@ class InspectController extends Controller
         ];
     }
 
+    // ===== [BAGIAN] Isochrone (jangkauan waktu tempuh) & fasilitas terdekat =====
+
     /**
-     * Mengambil ruas-ruas jalan terjangkau dari Valhalla /expansion (action=isochrone),
+     * [FR-08] Mengambil ruas-ruas jalan terjangkau dari Valhalla /expansion (action=isochrone),
      * lalu membentuk satu poligon solid yang garis batas luarnya mengikuti ruas jalan terluar.
+     *
+     * @return ?array  FeatureCollection GeoJSON berisi satu poligon, atau null bila semua layanan gagal
      */
     private function hitungIsochrone(float $lat, float $lng, string $mode, int $minutes): ?array
     {
+        // Cache 1 hari per (lat, lng dibulatkan 4 desimal ~11 m, moda, menit) agar server publik tidak dipanggil berulang.
         $kunci = sprintf('isochrone_boundary_v3:%.4f:%.4f:%s:%d', $lat, $lng, $mode, $minutes);
 
         return Cache::remember($kunci, now()->addDay(), function () use ($lat, $lng, $mode, $minutes) {
@@ -438,6 +553,7 @@ class InspectController extends Controller
             $expandMeter = $mode === 'auto' ? 70 : 48;
             $shrinkMeter = $mode === 'auto' ? -38 : -26;
 
+            // Percobaan 1: /expansion (timeout 12 dtk) -> ruas jalan -> poligon dibangun di PostGIS.
             try {
                 $r = Http::timeout(12)
                     ->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])
@@ -461,6 +577,7 @@ class InspectController extends Controller
                 // Lanjut ke fallback /isochrone tanpa penyederhanaan garis jika /expansion timeout
             }
 
+            // [CADANGAN] Percobaan 2: /isochrone (timeout 10 dtk) yang langsung mengembalikan poligon Valhalla.
             try {
                 $r = Http::timeout(10)
                     ->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])
@@ -482,6 +599,7 @@ class InspectController extends Controller
                 // Jika server Valhalla publik timeout, fallback ke null agar tidak error 500
             }
 
+            // [CADANGAN] Keduanya gagal: null -> pemanggil memakai jarak garis lurus (lihat terdekatDalamIsochrone).
             return null;
         });
     }
@@ -492,6 +610,7 @@ class InspectController extends Controller
      */
     private function bangunPoligonBatasJalan(array $features, int $expandMeter, int $shrinkMeter, string $mode, int $minutes): ?array
     {
+        // Kumpulkan semua koordinat ruas (LineString / MultiLineString) dengan minimal 2 titik.
         $lines = [];
         foreach ($features as $feat) {
             $geom = $feat['geometry'] ?? null;
@@ -524,6 +643,12 @@ class InspectController extends Controller
             return null;
         }
 
+        // [POSTGIS] Morphological closing di PostGIS:
+        //   raw_lines : GeoJSON ruas -> SRID 4326 -> ST_Transform ke 3857 (Web Mercator, satuan meter) agar buffer dalam meter.
+        //   closed    : buffer +expand (garis jadi pita, celah antarjalan dalam blok tertutup),
+        //               lalu buffer negatif (shrink) agar tepi kembali menempel ke jalan terluar.
+        //   filled    : ST_Dump per poligon, ambil cincin luarnya saja (ST_ExteriorRing) -> lubang blok hilang, lalu ST_Union.
+        //   hasil     : kembali ke 4326, disederhanakan (toleransi 0,00004 derajat ~4 m), GeoJSON 6 desimal.
         $row = DB::selectOne(
             "WITH raw_lines AS (
                 SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326), 3857) AS geom
@@ -559,6 +684,7 @@ class InspectController extends Controller
             return null;
         }
 
+        // Dibungkus seperti respons Valhalla /isochrone agar klien menerima bentuk yang sama dari kedua jalur.
         return [
             'type' => 'FeatureCollection',
             'features' => [
@@ -581,12 +707,19 @@ class InspectController extends Controller
     /**
      * Cari fasilitas terdekat yang berada di DALAM poligon jangkauan jalan (isochrone).
      * Jika fasilitas dekat secara garis lurus tetapi terhalang akses jalan (di luar poligon), tidak dihitung.
+     * Dipakai titik() untuk empat persona SRS.
+     *
+     * @param  list<string>  $jenis  nilai kolom fitur_peta.jenis (mis. ['stasiun'])
+     * @param  string  $syarat  potongan "AND ..." tambahan (mis. SYARAT['zen'])
+     * @return ?object  {nama, meter}; null bila tidak ada fasilitas di dalam isochrone
      */
     private function terdekatDalamIsochrone(array $jenis, float $lat, float $lng, ?string $isoGeomJson, string $syarat = ''): ?object
     {
+        // Placeholder "?, ?, ..." sebanyak jenis fasilitas, untuk klausa IN.
         $tanda = implode(',', array_fill(0, count($jenis), '?'));
 
         if ($isoGeomJson !== null) {
+            // [POSTGIS] Filter ST_Intersects dengan poligon isochrone, urut KNN `<->`, jarak dalam meter (geography).
             return DB::selectOne(
                 "SELECT nama, ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
                  FROM fitur_peta
@@ -599,6 +732,7 @@ class InspectController extends Controller
         }
 
         // Fallback bila layanan Valhalla sedang tidak tersedia
+        // [CADANGAN] Terdekat garis lurus tanpa batas jarak (KNN `<->` + ST_Distance geography).
         return DB::selectOne(
             "SELECT nama, ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
              FROM fitur_peta WHERE jenis IN ({$tanda}) {$syarat}
@@ -606,6 +740,8 @@ class InspectController extends Controller
             [$lng, $lat, ...$jenis, $lng, $lat],
         );
     }
+
+    // ===== [BAGIAN] Respons khusus & teks =====
 
     /** Titik di luar batas kelurahan Jabodetabek: tanpa skor, alih-alih skor 0 yang menyesatkan. */
     private function luarCakupan(float $lat, float $lng): JsonResponse
@@ -643,13 +779,23 @@ class InspectController extends Controller
         return $z->zona.($z->subzona ? " ({$z->subzona})" : '').($rinci ? ', '.implode(', ', $rinci) : '').' (RDTR DKI 2022)';
     }
 
+    // ===== [BAGIAN] Penilaian WILAYAH (kelurahan) dan AREA gambar (centang) =====
+
+    /**
+     * [FR-08] [FR-09] Penilaian satu kelurahan: centang cocok/belum per persona, jumlah fasilitas di dalamnya,
+     * fasilitas terdekat dari batasnya, kualitas udara, dan penduduk.
+     *
+     * @param  int  $id  wilayah.id (dikirim klien saat kelurahan diklik)
+     */
     private function wilayah(int $id, array $persona): JsonResponse
     {
+        // Baris kelurahan + atribut hasil seeder (pm25, penduduk, kepadatan) + geometri GeoJSON 6 desimal untuk disorot.
         $w = DB::selectOne("SELECT id, nama, kecamatan, kota, tipe_kawasan, kualitas_udara, (atribut->>'pm25')::float AS pm25, (atribut->>'penduduk')::int AS penduduk, (atribut->>'kepadatan')::int AS kepadatan, ST_AsGeoJSON(geom, 6) AS geojson FROM wilayah WHERE id = ?", [$id]);
         if (! $w) {
             return response()->json(['message' => 'Wilayah tidak ditemukan.'], 404);
         }
 
+        // [POSTGIS] Jumlah fasilitas utama tiap persona yang berada di dalam kelurahan (ST_Intersects).
         $jumlah = [];
         foreach (self::FASILITAS as $p => $jenis) {
             $tanda = implode(',', array_fill(0, count($jenis), '?'));
@@ -673,10 +819,12 @@ class InspectController extends Controller
             $terdekat[$p] = $b ? ['nama' => $this->namaFasilitas($p, $b->nama), 'meter' => (int) round($b->meter)] : null;
         }
 
+        // [RUMUS] Porsi banjir kelurahan = maks(porsi bahaya InaRISK, porsi genangan 2020), dihitung seeder.
         $cocok = [];
         $rincian = [];
         $banjirWilayah = DB::selectOne("SELECT greatest(coalesce((atribut->>'porsi_banjir')::float, 0), coalesce((atribut->>'porsi_genangan')::float, 0)) AS porsi FROM wilayah WHERE id = ?", [$id]);
         foreach (PersonaScoring::PERSONA as $p) {
+            // Persona SRS dengan subpreferensi bawaan: aturan lama (cocokWilayah). Selain itu: kawasanSub().
             if (PersonaScoring::caraLama($p, $this->sub[$p])) {
                 $cocok[$p] = $this->skor->cocokWilayah($p, isset($terdekat[$p]) ? (float) $terdekat[$p]['meter'] : null, $w->kualitas_udara);
 
@@ -706,6 +854,11 @@ class InspectController extends Controller
     /**
      * Area yang digambar pengguna: dinilai seperti wilayah (cocok bila fasilitas utama di dalam area atau
      * paling jauh 2,5 km dari batasnya). Udara diambil dari kelurahan yang paling banyak tercakup.
+     *
+     * [FR-08] [FR-09] Validasi area: luas 500 m² - 25 km², minimal 90% di dalam kelurahan Jabodetabek
+     * (konstanta di App\Services\AreaPoligon). Gagal validasi -> HTTP 422 dengan pesan.
+     *
+     * @param  string  $teks  "lng,lat;lng,lat;..." dari alat Area di klien
      */
     private function area(string $teks, array $persona): JsonResponse
     {
@@ -732,19 +885,24 @@ class InspectController extends Controller
             return response()->json(['message' => 'Area terlalu luas (maksimal 25 km²). Perkecil areanya.'], 422);
         }
 
+        // Subkueri FROM yang dipakai ulang: area sebagai kolom `g` beralias `a` (bind: GeoJSON area).
         $g = '(SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g) a';
+        // [POSTGIS] Kelurahan yang beririsan dengan area + luas irisannya (m², geography), terbesar dulu.
         $kelurahan = DB::select(
             "SELECT w.id, w.nama, w.kecamatan, w.kota, w.kualitas_udara, (w.atribut->>'pm25')::float AS pm25,
                     ST_Area(ST_Intersection(ST_MakeValid(w.geom), a.g)::geography) AS irisan
              FROM wilayah w, {$g} WHERE ST_Intersects(w.geom, a.g) ORDER BY irisan DESC",
             [$a->geojson],
         );
+        // [RUMUS] Porsi tercakup = total luas irisan / luas area; harus >= CAKUPAN_MIN (0,9).
         $tercakup = array_sum(array_map(fn ($k) => (float) $k->irisan, $kelurahan));
         if (! $kelurahan || $tercakup / $luas < AreaPoligon::CAKUPAN_MIN) {
             return response()->json(['message' => 'Sebagian besar area berada di luar Jabodetabek. Gambar area di dalam batas peta.'], 422);
         }
+        // Kelurahan dengan irisan terbesar = sumber kualitas udara dan wilayah_id area.
         $utama = $kelurahan[0];
 
+        // [POSTGIS] Per persona SRS: jumlah fasilitas di dalam area dan yang terdekat dari batas area (meter).
         $jumlah = [];
         $terdekat = [];
         foreach (self::FASILITAS as $p => $jenis) {
@@ -822,6 +980,7 @@ class InspectController extends Controller
         };
     }
 
+    /** Jarak untuk teks ringkasan: di bawah 1 km dibulatkan ke 10 m ("450 m"), selain itu "2,1 km". */
     private function format(float $meter): string
     {
         return $meter < 1000 ? round($meter / 10) * 10 .' m' : number_format($meter / 1000, 1, ',', '.').' km';

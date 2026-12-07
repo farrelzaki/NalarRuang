@@ -1,5 +1,11 @@
 <?php
 
+/**
+ * Tes unit App\Services\QueryParser: parsing kueri teks bebas search bar [FR-05] menjadi persona, kota,
+ * nama_wilayah, hindari_banjir, urutkan, dan luar_cakupan. Hasilnya dipakai SearchController untuk Top 3 [FR-06].
+ * Mencakup kueri Indonesia dan Inggris (SRS B02).
+ */
+
 namespace Tests\Unit;
 
 use App\Services\QueryParser;
@@ -7,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 
 class QueryParserTest extends TestCase
 {
+    /** Kueri Indonesia: 'dekat stasiun' -> commuter, 'di Bogor' -> kota bogor, 'tidak banjir' -> hindari banjir. */
     public function test_kueri_bahasa_indonesia(): void
     {
         $hasil = (new QueryParser())->parse('Dekat stasiun, tidak banjir, di Bogor');
@@ -16,6 +23,7 @@ class QueryParserTest extends TestCase
         $this->assertTrue($hasil['hindari_banjir']);
     }
 
+    /** Kueri Inggris: train station -> commuter, quiet park -> zen, Depok -> 'kota depok'. */
     public function test_kueri_bahasa_inggris(): void
     {
         $hasil = (new QueryParser())->parse('Near a train station and a quiet park, no flooding, in Depok');
@@ -25,6 +33,7 @@ class QueryParserTest extends TestCase
         $this->assertTrue($hasil['hindari_banjir']);
     }
 
+    /** Nama kecamatan/kelurahan dikenali sebagai nama_wilayah; nama kota atau 'Bogor Utara' tidak. */
     public function test_nama_kecamatan_dikenali(): void
     {
         $p = new QueryParser();
@@ -37,11 +46,13 @@ class QueryParserTest extends TestCase
         $this->assertNull($p->parse('dekat stasiun di Bogor Utara')['nama_wilayah']);
     }
 
+    /** Kata 'flood' tanpa penolakan (no/tidak) tidak mengaktifkan hindari_banjir. */
     public function test_banjir_tanpa_penolakan_tidak_dihindari(): void
     {
         $this->assertFalse((new QueryParser())->parse('flood map of Bekasi')['hindari_banjir']);
     }
 
+    /** 'tidak mau dekat tol' membuang persona driver dan mengurutkan wilayah jauh dari tol. */
     public function test_pembalik_tol_membuang_driver_dan_mengurutkan_jauh_dari_tol(): void
     {
         $h = (new QueryParser())->parse('tidak mau dekat tol');
@@ -50,6 +61,7 @@ class QueryParserTest extends TestCase
         $this->assertSame('jauh_dari_tol', $h['urutkan']);
     }
 
+    /** 'jauh dari keramaian' dibaca sebagai persona Zen, bukan nama wilayah. */
     public function test_jauh_dari_keramaian_berarti_zen(): void
     {
         $h = (new QueryParser())->parse('jauh dari keramaian');
@@ -58,6 +70,7 @@ class QueryParserTest extends TestCase
         $this->assertNull($h['nama_wilayah']);
     }
 
+    /** Menolak keramaian ('tidak suka mall') menambah Zen di samping persona lain. */
     public function test_pembalik_ramai_menambah_zen(): void
     {
         $h = (new QueryParser())->parse('tidak suka mall, dekat stasiun');
@@ -65,6 +78,7 @@ class QueryParserTest extends TestCase
         $this->assertSame(['commuter', 'zen'], $h['persona']);
     }
 
+    /** Kata 'tidak' hanya membalik klausanya sendiri: 'dekat stasiun' tetap commuter. */
     public function test_pembalik_tidak_menyeberang_ke_klausa_lain(): void
     {
         $h = (new QueryParser())->parse('tidak banjir dekat stasiun');
@@ -73,11 +87,13 @@ class QueryParserTest extends TestCase
         $this->assertTrue($h['hindari_banjir']);
     }
 
+    /** Frasa 'hindari banjir' mengaktifkan hindari_banjir. */
     public function test_hindari_banjir(): void
     {
         $this->assertTrue((new QueryParser())->parse('hindari banjir')['hindari_banjir']);
     }
 
+    /** Alias kota (jaksel, tangsel) dipetakan ke nama kota resmi dan tidak dianggap nama_wilayah. */
     public function test_alias_kota(): void
     {
         $p = new QueryParser();
@@ -90,6 +106,7 @@ class QueryParserTest extends TestCase
         $this->assertNull($p->parse('rumah di jaksel yang tenang')['nama_wilayah']);
     }
 
+    /** Lokasi di luar cakupan (Kepulauan Seribu, Surabaya) ditandai luar_cakupan; Lebak Bulus/Medan Satria tidak. */
     public function test_luar_cakupan(): void
     {
         $p = new QueryParser();
@@ -100,6 +117,7 @@ class QueryParserTest extends TestCase
         $this->assertFalse($p->parse('Medan Satria dekat tol')['luar_cakupan']);
     }
 
+    /** Kata kunci dicocokkan sebagai kata utuh: 'tolong' tidak memicu driver, 'malam' tidak memicu social_vibe. */
     public function test_kata_kunci_harus_kata_utuh(): void
     {
         // "tolong" bukan "tol", "malam" bukan "mal".
@@ -109,6 +127,7 @@ class QueryParserTest extends TestCase
         $this->assertNotContains('social_vibe', $h['persona']);
     }
 
+    /** [SUBPREF] Kata kunci persona fase 6: sekolah/masjid -> family, rumah sakit -> wellness, investasi -> investor. */
     public function test_kata_persona_baru(): void
     {
         $p = new QueryParser();

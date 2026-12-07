@@ -7,12 +7,23 @@
  * Skema hanya hidup di sesi klien (tanpa akun, tanpa penyimpanan ke server) dan tidak memuat persona.
  *
  * Berkas ini hanya mengimpor tipe, supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] Fitur "Simpan skema & bandingkan" di Uji Lahan.
+ * Dipakai oleh: `Pages/Peta.tsx` (buatSkema + namaBerikut saat tombol simpan skema), `Components/PanelLahan.tsx`
+ * (bandingkan untuk tabel perbandingan, tampil bila skema >= 2), `lib/laporanLahan.ts` (tabel skema di laporan),
+ * `lib/simpanTab.ts` (skema ikut disimpan di sessionStorage tab). Dites di `tests/js/skemaLahan.test.ts`.
+ * [ALUR] hasil [API] POST /api/lahan (LahanResponse) -> buatSkema meringkas angka -> daftar skema (state Peta.tsx)
+ *        -> bandingkan -> tabel di PanelLahan.
+ *
+ * Isi: SKEMA_MAKS, tipe MetrikSkema/SkemaLahan, buatSkema, namaBerikut, DEFINISI (baris tabel), bandingkan.
  */
 import type { LahanResponse, PolaLahan, TipeLahan } from '@/types';
 import type { SnapLahan } from './proyekLahan.ts';
 
+/** Paling banyak skema yang disimpan sekaligus; PanelLahan menonaktifkan tombol simpan bila sudah penuh. */
 export const SKEMA_MAKS = 4;
 
+/** Ringkasan angka satu desain saat disimpan, disalin dari `LahanResponse.kapasitas` dan `.ringkasan`. */
 export type MetrikSkema = {
     tipe: TipeLahan;
     pola: PolaLahan;
@@ -34,6 +45,7 @@ export type MetrikSkema = {
     pelanggaran: string[];
 };
 
+/** Satu skema tersimpan: `snap` untuk memulihkan desain, `metrik` untuk tabel perbandingan, `waktu` = Date.now() saat disimpan. */
 export type SkemaLahan = {
     id: string;
     nama: string;
@@ -44,6 +56,7 @@ export type SkemaLahan = {
 
 /** Skema baru dari desain dan hasilnya; null bila belum ada lahan atau hasil yang siap. */
 export function buatSkema(snap: SnapLahan, hasil: LahanResponse | null, nama: string, id: string, waktu: number): SkemaLahan | null {
+    // Tolak bila hasil server belum menyusul pergantian tipe (mis. tipe diganti tapi /api/lahan belum menjawab): angka basi.
     if (!snap.geom || !hasil || hasil.tipe !== snap.tipe) return null;
     const k = hasil.kapasitas;
     const r = hasil.ringkasan;
@@ -68,6 +81,7 @@ export function buatSkema(snap: SnapLahan, hasil: LahanResponse | null, nama: st
             klb_terpakai: r.klb_terpakai,
             klb_batas: r.klb_batas,
             kdh_terpakai: r.kdh_terpakai,
+            // [RUMUS] Selisih parkir = slot yang muat − slot yang dibutuhkan; negatif berarti kurang parkir.
             parkir_selisih: k.parkir ? k.parkir.muat - k.parkir.butuh : null,
             pelanggaran: [...r.pelanggaran],
         },
@@ -83,6 +97,7 @@ export function namaBerikut(daftar: SkemaLahan[], awalan = 'Skema'): string {
 /** `tinggi` = angka lebih besar lebih baik, `rendah` = lebih kecil lebih baik, null = hanya informasi (tanpa penanda terbaik). */
 export type ArahTerbaik = 'tinggi' | 'rendah' | null;
 
+/** Satu baris tabel perbandingan (keluaran `bandingkan`). `label` = [Indonesia, Inggris]. */
 export type BarisBanding = {
     kunci: string;
     label: [string, string];
@@ -95,8 +110,11 @@ export type BarisBanding = {
     melanggar: boolean[];
 };
 
+/** Definisi satu baris: cara mengambil nilai dari metrik, arah "lebih baik", dan (opsional) kapan dianggap melanggar. */
 type Definisi = { kunci: string; label: [string, string]; satuan: string; arah: ArahTerbaik; ambil: (m: MetrikSkema) => number | null; melanggar?: (m: MetrikSkema) => boolean };
 
+// Urutan baris tabel perbandingan. KDB/KLB sengaja tanpa arah (null): lebih tinggi belum tentu lebih baik; pelanggaran batasnya
+// ditandai lewat `melanggar` (kode 'kdb', 'klb', 'kdh', 'parkir' dari `ringkasan.pelanggaran` server).
 const DEFINISI: Definisi[] = [
     { kunci: 'jumlah', label: ['Jumlah (rumah/kamar/unit)', 'Count (houses/rooms/units)'], satuan: '', arah: 'tinggi', ambil: (m) => m.jumlah },
     { kunci: 'lantai', label: ['Lantai', 'Floors'], satuan: '', arah: null, ambil: (m) => m.lantai },
@@ -120,6 +138,7 @@ export function bandingkan(daftar: SkemaLahan[]): BarisBanding[] {
     return DEFINISI.map((d) => {
         const nilai = daftar.map((s) => d.ambil(s.metrik));
         const ada = nilai.filter((v): v is number => v !== null);
+        // Penanda terbaik hanya bila: baris punya arah, minimal 2 nilai, nilainya tidak semua sama, dan (untuk jumlah) satuan sama.
         const boleh = d.arah !== null && ada.length >= 2 && new Set(ada).size > 1 && (d.kunci !== 'jumlah' || satuanSama);
         const unggul = boleh ? (d.arah === 'tinggi' ? Math.max(...ada) : Math.min(...ada)) : null;
         return {
@@ -128,6 +147,7 @@ export function bandingkan(daftar: SkemaLahan[]): BarisBanding[] {
             satuan: d.satuan,
             arah: d.arah,
             nilai,
+            // Nilai seri dengan yang unggul ikut ditandai terbaik.
             terbaik: nilai.map((v) => unggul !== null && v === unggul),
             melanggar: daftar.map((s) => d.melanggar?.(s.metrik) ?? false),
         };

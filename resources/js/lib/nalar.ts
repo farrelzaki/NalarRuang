@@ -1,9 +1,27 @@
-/** Data bersama UI (design-system.md bagian 8, 11). ID persona dan layer mengikuti kontrak API (docs/SISTEM.md bagian 2). */
+/**
+ * Data bersama UI (design-system.md bagian 8, 11). ID persona dan layer mengikuti kontrak API (docs/SISTEM.md bagian 2).
+ *
+ * KAMUS DATA FRONTEND NalarRuang: konstanta persona, subpreferensi, layer + legenda, warna lin, sumber data,
+ * serta penyimpanan sesi persona. Dipakai Pages/Peta.tsx, lib/api.ts, dan banyak komponen (MenuPersona,
+ * PanelKananPeta, DetailLokasi, SimulatorRute, BilahAlat, Landing/Seksi).
+ *
+ * Daftar isi:
+ *   - PERSONA_IDS, PERSONA           [FR-13][FR-19] tujuh persona dan teks kartunya
+ *   - SUB_PERSONA, SUB_BAWAAN        [FR-09][SUBPREF] subpreferensi tiap persona (cermin PersonaScoring.php)
+ *   - subKeParam, bacaSubSesi, simpanSubSesi   [SUBPREF][BR-6]
+ *   - ISOCHRONE_MODES/MINUTES        [FR-08] pilihan jangkauan waktu tempuh
+ *   - FRASA                          [FR-17] kalimat ringkasan per jumlah bintang 0-3
+ *   - LAYERS, Simbol, SUBFITUR       [FR-03][FR-20] enam layer, legenda, dan penyaring sub-fitur
+ *   - WARNA_LIN, SUMBER              warna jalur transit, daftar sumber data [DATA]
+ *   - bacaPersonaSesi, simpanPersonaSesi       [FR-14][BR-6] persona di sessionStorage
+ */
 import type { LayerKey, Persona } from '@/types';
 import type { Dwi } from './bahasa';
 
+// [FR-13] ID persona yang sah (sama dengan nilai `persona[]` di API). Empat pertama dari SRS; family/wellness/investor fase 6.
 export const PERSONA_IDS: Persona[] = ['commuter', 'driver', 'social_vibe', 'zen', 'family', 'wellness', 'investor'];
 
+/** Teks dan ikon kartu persona (dialog awal sesi, panel profil persona). `tag`/`desc` dwibahasa [ID, EN]. */
 export const PERSONA: Record<Persona, { label: string; ikon: string; no: string; tag: Dwi; desc: Dwi }> = {
     commuter: { label: 'Commuter', ikon: 'tram-front', no: '01', tag: ['Akses transit paling utama', 'Transit access comes first'], desc: ['Mengutamakan akses transit, seperti stasiun dan halte.', 'Prioritises transit access, such as stations and bus stops.'] },
     driver: { label: 'Driver', ikon: 'car', no: '02', tag: ['Dekat Gerbang Tol', 'Toll Gate Nearby'], desc: ['Mengutamakan jangkauan waktu tempuh (isochrone) menuju gerbang tol terdekat.', 'Prioritises travel-time reach (isochrone) to the nearest toll gates.'] },
@@ -17,6 +35,7 @@ export const PERSONA: Record<Persona, { label: string; ikon: string; no: string;
 /**
  * Subpreferensi tiap persona (fase 6), sama dengan PersonaScoring::SUB di server. `grup` = judul kelompok di
  * dropdown. Pilihan hanya hidup di sesi klien (BR-6) dan dikirim sebagai `sub[]=persona.kunci`.
+ * [FR-09][SUBPREF] Bila daftar ini diubah, PersonaScoring::SUB di server harus diubah juga (kunci harus sama).
  */
 export const SUB_PERSONA: Record<Persona, { kunci: string; label: Dwi; grup?: Dwi }[]> = {
     commuter: [
@@ -91,23 +110,32 @@ export const SUB_BAWAAN: Record<Persona, string[]> = {
     investor: ['zona', 'kdb_klb', 'proyek'],
 };
 
+/** Pilihan subpreferensi per persona, mis. { commuter: ['krl', 'halte_tj'] }. Persona yang tidak ada = bawaan. */
 export type SubPilihan = Partial<Record<Persona, string[]>>;
 
-/** Nilai `sub[]` untuk API: hanya persona yang pilihannya berbeda dari bawaan, urut sesuai SUB_PERSONA. */
+/**
+ * Nilai `sub[]` untuk API: hanya persona yang pilihannya berbeda dari bawaan, urut sesuai SUB_PERSONA.
+ * [SUBPREF] Contoh: { commuter: ['krl','halte_tj'] } -> ['commuter.krl', 'commuter.halte_tj'].
+ * Dipanggil lib/api.ts tiap /api/search dan /api/inspect. Pilihan kosong dilewati (server memakai bawaan).
+ */
 export function subKeParam(sub: SubPilihan): string[] {
     const keluar: string[] = [];
     for (const p of PERSONA_IDS) {
         const pilih = sub[p];
         if (!pilih?.length) continue;
+        // Urutkan mengikuti SUB_PERSONA agar perbandingan dengan bawaan tidak bergantung urutan klik.
         const urut = SUB_PERSONA[p].map((s) => s.kunci).filter((k) => pilih.includes(k));
+        // Sama dengan bawaan: tidak perlu dikirim (URL lebih pendek, hasil sama).
         if (urut.join() === SUB_BAWAAN[p].join()) continue;
         urut.forEach((k) => keluar.push(`${p}.${k}`));
     }
     return keluar;
 }
 
+// [BR-6] Kunci sessionStorage subpreferensi: hilang saat tab ditutup, tidak pernah ke cookie/basis data.
 const KUNCI_SUB = 'nalarruang.sub';
 
+/** [SUBPREF][BR-6] Baca subpreferensi dari sessionStorage; JSON rusak atau penyimpanan diblokir -> {} (semua bawaan). */
 export function bacaSubSesi(): SubPilihan {
     try {
         const v = JSON.parse(sessionStorage.getItem(KUNCI_SUB) ?? '{}');
@@ -117,6 +145,7 @@ export function bacaSubSesi(): SubPilihan {
     }
 }
 
+/** [SUBPREF][BR-6] Simpan subpreferensi ke sessionStorage (dipanggil Peta.tsx saat dialog persona / panel profil diubah). */
 export function simpanSubSesi(sub: SubPilihan): void {
     try {
         sessionStorage.setItem(KUNCI_SUB, JSON.stringify(sub));
@@ -125,6 +154,7 @@ export function simpanSubSesi(sub: SubPilihan): void {
     }
 }
 
+// [FR-08] Moda isochrone (nama costing Valhalla) dan pilihan menitnya untuk alat Titik.
 export type IsochroneMode = 'pedestrian' | 'bicycle' | 'auto';
 
 export const ISOCHRONE_MODES: { value: IsochroneMode; label: Dwi }[] = [
@@ -135,6 +165,7 @@ export const ISOCHRONE_MODES: { value: IsochroneMode; label: Dwi }[] = [
 
 export const ISOCHRONE_MINUTES = [5, 10, 15] as const;
 
+/** [FR-17] Kalimat ringkasan per jumlah bintang: indeks 0 = 0 bintang ... indeks 3 = 3 bintang. */
 export const FRASA: Dwi[] = [
     ['Belum mendukung aktivitasmu, pertimbangkan lokasi lain.', 'Does not support your activities yet, consider another location.'],
     ['Mungkin kurang optimal, pertimbangkan lokasi lain.', 'May be less than ideal, consider another location.'],
@@ -142,11 +173,19 @@ export const FRASA: Dwi[] = [
     ['Sangat mendukung aktivitasmu!', 'Strongly supports your activities!'],
 ];
 
+// ===== [BAGIAN] Layer, legenda, dan sub-fitur peta =====
+
+/** [FR-20] Kunci simbol legenda; juga kunci SUBFITUR untuk menyembunyikan sub-fitur per layer. */
 export type Simbol =
     | 'banjir' | 'banjir-1' | 'banjir-2' | 'banjir-3' | 'genangan' | 'hijau' | 'rth' | 'perpus' | 'kuliner' | 'komersial' | 'akses' | 'trotoar' | 'mrt' | 'lrt' | 'krl-bogor' | 'krl-rangkas'
     | 'udara-bersih' | 'udara-sedang' | 'udara-tercemar' | 'udara-berbahaya'
     | 'krl-cikarang' | 'krl-lain' | 'krl-tangerang' | 'krl-priok' | 'krl-bandara' | 'lrt-jabodebek' | 'brt' | 'bus-kota' | 'stasiun' | 'halte' | 'halte-brt' | 'tol' | 'gg' | 'waktu' | 'waktu-tol' | 'waktu-stasiun' | 'legal' | 'rute' | 'jalan-kaki' | 'terpilih' | 'isochrone';
 
+/**
+ * [FR-03][FR-20] Enam layer peta (urutan tampil di panel Layer) beserta deskripsi dan legendanya.
+ * `key` = layer_id di GET /api/layers/{layer_id}. Ambang indeks banjir (0,50/0,61/0,81) dan pembagian kelas
+ * PM2.5 (40%/40%/20%) hanya teks legenda; pengelompokannya dilakukan di data/server.
+ */
 export const LAYERS: { key: LayerKey; title: Dwi; desc: Dwi; grid?: boolean; legend: [Simbol, Dwi][] }[] = [
     { key: 'historis_risiko', title: ['Historis & Risiko', 'History & Risk'], desc: ['Merah: kerawanan banjir menurut bentuk lahan (indeks InaRISK 0–1, bukan persen peluang dan bukan riwayat). Biru: banjir yang benar-benar terjadi.', 'Red: flood susceptibility from landform (InaRISK index 0–1, not a probability or history). Blue: floods that actually happened.'],
       legend: [
@@ -194,8 +233,14 @@ export const WARNA_LIN: Record<string, string> = {
 };
 
 type Prop = Record<string, unknown>;
+// Lin KRL yang punya warna sendiri di legenda; lin lain jatuh ke 'krl-lain'.
 const KRL_UTAMA = ['bogor', 'rangkas', 'cikarang', 'tangerang', 'priok', 'bandara'];
 
+/**
+ * [FR-02][FR-20] Penyaring sub-fitur: tiap simbol legenda -> predikat atas `properties` fitur GeoJSON.
+ * Pages/Peta.tsx (layerTampil) membuang fitur yang cocok dengan simbol yang dimatikan pengguna di panel Layer.
+ * Pencocokan memakai properti `jenis`, `kategori`, `lin`, `tingkat`, `moda`, `brt` dari GeoJSON layer.
+ */
 export const SUBFITUR: Partial<Record<Simbol, (p: Prop) => boolean>> = {
     'udara-bersih': (p) => p.jenis === 'udara' && p.kategori === 'sehat',
     'udara-sedang': (p) => p.jenis === 'udara' && p.kategori === 'kurang_sehat',
@@ -208,6 +253,9 @@ export const SUBFITUR: Partial<Record<Simbol, (p: Prop) => boolean>> = {
     genangan: (p) => p.jenis === 'genangan',
     rth: (p) => p.jenis === 'rth',
     kuliner: (p) => p.jenis === 'poi' && ['kafe', 'cafe', 'restoran', 'restaurant', 'kuliner', 'makanan', 'fast_food', 'kedai', 'kopi', 'coffee'].some(k => String(p.kategori ?? '').toLowerCase().includes(k)),
+    // POI komersial: kategori berbau belanja, ATAU POI apa pun yang kategorinya tidak memuat kafe/cafe/restoran/
+    // restaurant/perpus/library/taman/rth (kategori sisa ikut ke sini). Catatan: 'kuliner', 'makanan', 'kopi' dst.
+    // tidak ada di daftar pengecualian, jadi POI kuliner semacam itu juga lolos sebagai komersial.
     komersial: (p) => p.jenis === 'poi' && ['mal', 'mall', 'belanja', 'toko', 'pasar', 'supermarket', 'komersial', 'plaza', 'swalayan', 'trade'].some(k => String(p.kategori ?? '').toLowerCase().includes(k) || !['kafe', 'cafe', 'restoran', 'restaurant', 'perpus', 'library', 'taman', 'rth'].some(x => String(p.kategori ?? '').toLowerCase().includes(x))),
     trotoar: (p) => p.jenis === 'trotoar',
     akses: (p) => p.jenis === 'akses',
@@ -233,6 +281,7 @@ export const SUBFITUR: Partial<Record<Simbol, (p: Prop) => boolean>> = {
     'waktu-stasiun': (p) => p.jenis === 'stasiun_rencana',
 };
 
+/** [DATA][FR-22] Daftar sumber data dan lisensi yang ditampilkan di landing page (Components/Landing/Seksi.tsx). */
 export const SUMBER: { nama: string; logo?: string }[] = [
     { nama: 'InaRISK (BNPB)', logo: '/images/logo/bnpb.png' },
     { nama: 'Batas desa BIG', logo: '/images/logo/big.png' },
@@ -248,16 +297,24 @@ export const SUMBER: { nama: string; logo?: string }[] = [
     { nama: 'JUTPI3 2045 via ModaHub (CC BY-NC 4.0)' },
 ];
 
+/** Gabung nama kelas CSS, membuang nilai falsy: cx('a', aktif && 'b') -> 'a b' atau 'a'. */
 export function cx(...kelas: (string | false | null | undefined)[]): string {
     return kelas.filter(Boolean).join(' ');
 }
 
+/** Format rupiah gaya Indonesia: 15000 -> "Rp 15.000". */
 export function rupiah(n: number): string {
     return 'Rp ' + n.toLocaleString('id-ID');
 }
 
+// ===== [BAGIAN] Persona sesi [FR-14][BR-6] =====
+// Persona hanya di sessionStorage tab ini: hilang saat tab ditutup, tidak ke cookie, tidak dikirim untuk disimpan server.
 const KUNCI_PERSONA = 'nalarruang.persona';
 
+/**
+ * [FR-14][BR-6] Baca persona sesi. null = belum memilih -> Peta.tsx membuka dialog persona [FR-13].
+ * ID yang tidak dikenal (mis. diubah manual) dibuang.
+ */
 export function bacaPersonaSesi(): Persona[] | null {
     try {
         const v = JSON.parse(sessionStorage.getItem(KUNCI_PERSONA) ?? 'null');
@@ -267,6 +324,7 @@ export function bacaPersonaSesi(): Persona[] | null {
     }
 }
 
+/** [FR-14][FR-19][BR-6] Simpan persona ke sessionStorage. false bila gagal (Peta.tsx lalu menampilkan toast galat). */
 export function simpanPersonaSesi(p: Persona[]): boolean {
     try {
         sessionStorage.setItem(KUNCI_PERSONA, JSON.stringify(p));

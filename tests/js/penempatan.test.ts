@@ -1,4 +1,9 @@
 // Tes logika murni penempatan pintar zona Uji Lahan. Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/penempatan.ts (dipakai Pages/Peta.tsx): penempatan pintar zona baru Uji Lahan
+// (mencari persegi panjang kosong terbesar, mengukur ke luas target, menghindari zona terkunci).
+// [RUMUS] Konversi meter ke derajat di tes ini (DLAT/DLNG): 1 m = 1/110.574 derajat lintang, 1/(111.320 x cos(lat)) derajat bujur.
+// Lib penempatan.ts sendiri memakai proyeksi ekuirektangular dengan R_BUMI (keMeter).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { kebutuhanLuas, luasPoligonMeter, persegiTerbesar, tempatkanZona, ukurKeTarget } from '../../resources/js/lib/penempatan.ts';
@@ -30,6 +35,7 @@ const tumpukM2 = (a: import('geojson').Polygon, b: import('geojson').Polygon) =>
     return w * h;
 };
 
+// Harapan: menemukan persegi panjang kosong terbesar di dalam lahan.
 test('persegiTerbesar: mencari persegi panjang kosong terbesar', () => {
     const m = [
         [true, true, false, true],
@@ -45,6 +51,7 @@ test('persegiTerbesar: mencari persegi panjang kosong terbesar', () => {
     assert.equal(persegiTerbesar([]), null);
 });
 
+// [RUMUS] Harapan: ukuran dikecilkan ke luas target, rasio sisi paling jauh 3:1, tidak melebihi ruang.
 test('ukurKeTarget: dikecilkan ke target dengan rasio paling jauh 3:1, tidak melebihi ruang', () => {
     const k = ukurKeTarget(100, 100, 2500);
     assert.ok(Math.abs(k.lebar * k.tinggi - 2500) < 1e-6);
@@ -54,6 +61,7 @@ test('ukurKeTarget: dikecilkan ke target dengan rasio paling jauh 3:1, tidak mel
     assert.deepEqual(ukurKeTarget(10, 10, 5000), { lebar: 10, tinggi: 10 }, 'target lebih besar dari ruang: seluruh ruang');
 });
 
+// Skenario: lahan kosong. Harapan: zona baru di dalam lahan seluas target.
 test('tempatkanZona: lahan kosong, zona ditaruh di dalam lahan seluas target', () => {
     const lahan = kotak(0, 0, 100, 100); // 10.000 m2
     const h = tempatkanZona(lahan, [], 1500);
@@ -63,6 +71,7 @@ test('tempatkanZona: lahan kosong, zona ditaruh di dalam lahan seluas target', (
     assert.ok(tumpukM2(h.geometri, lahan) > luas(h.geometri) * 0.99, 'seluruhnya di dalam lahan');
 });
 
+// Skenario: sudah ada zona. Harapan: zona baru menghindarinya dan memakai ruang kosong terbesar.
 test('tempatkanZona: menghindari zona yang sudah ada dan memakai ruang kosong terbesar', () => {
     const lahan = kotak(0, 0, 100, 100);
     // Zona menutup separuh kiri; ruang kosong terbesar adalah separuh kanan (50 x 100).
@@ -74,6 +83,7 @@ test('tempatkanZona: menghindari zona yang sudah ada dan memakai ruang kosong te
     assert.ok(Math.abs(luas(h.geometri) - 2000) < 100);
 });
 
+// Harapan: zona terkunci tidak pernah ditabrak; zona tak terkunci boleh ditimpa bila tidak ada ruang.
 test('tempatkanZona: zona terkunci tidak pernah ditabrak, yang tidak terkunci boleh bila tidak ada ruang', () => {
     const lahan = kotak(0, 0, 100, 100);
     const penuh = kotak(-1, -1, 101, 101);
@@ -92,6 +102,7 @@ test('tempatkanZona: zona terkunci tidak pernah ditabrak, yang tidak terkunci bo
     assert.ok(tumpukM2(h.geometri, kunciKiri) < 30, 'tidak menabrak zona terkunci');
 });
 
+// Harapan: zona tidak ditaruh di lubang zona lain dan mengikuti lahan tidak persegi.
 test('tempatkanZona: tidak menaruh zona di dalam lubang zona dan menghormati lahan tidak persegi', () => {
     // Lahan berbentuk L: kotak 100x100 tanpa sudut kanan-atas 60x60.
     const L = { type: 'Polygon' as const, coordinates: [[[0, 0], [100, 0], [100, 40], [40, 40], [40, 100], [0, 100], [0, 0]].map(([x, y]) => [LNG + x * DLNG, LAT + y * DLAT])] } as import('geojson').Polygon;
@@ -105,6 +116,7 @@ test('tempatkanZona: tidak menaruh zona di dalam lubang zona dan menghormati lah
     }
 });
 
+// [RUMUS] Harapan: luas poligon berlubang = cincin luar dikurangi lubang.
 test('luasPoligonMeter menghitung lubang', () => {
     const luar: [number, number][] = [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]];
     const lubang: [number, number][] = [[2, 2], [4, 2], [4, 4], [2, 4], [2, 2]];
@@ -112,6 +124,7 @@ test('luasPoligonMeter menghitung lubang', () => {
     assert.equal(luasPoligonMeter([luar, lubang]), 96);
 });
 
+// [RUMUS] Harapan: luas taman dari kekurangan KDH, parkir dari kekurangan slot, gedung 15% lahan.
 test('kebutuhanLuas: taman menurut kekurangan KDH, parkir menurut kekurangan slot, gedung 15%', () => {
     const L = 10_000;
     assert.equal(kebutuhanLuas('taman', { luasLahanM2: L, kdhTerpakai: 10, kdhBatas: 20 }), 1000);
@@ -125,6 +138,7 @@ test('kebutuhanLuas: taman menurut kekurangan KDH, parkir menurut kekurangan slo
     assert.equal(kebutuhanLuas('bangunan', { luasLahanM2: L }), 1500);
 });
 
+// Skenario: tidak ada ruang kosong. Harapan: zona baru mengukir satu zona terbesar tanpa menimpa lainnya.
 test('tempatkanZona: tanpa ruang kosong, zona baru mengukir satu zona terbesar dan tidak menimpa zona lain', () => {
     const lahan = kotak(0, 0, 100, 100);
     const besar = kotak(0, 0, 80, 100);
@@ -136,6 +150,7 @@ test('tempatkanZona: tanpa ruang kosong, zona baru mengukir satu zona terbesar d
     assert.ok(tumpukM2(h.geometri, besar) > luas(h.geometri) * 0.97, 'seluruhnya di dalam zona besar');
 });
 
+// Harapan: zona terkunci tidak diukir walau paling besar.
 test('tempatkanZona: zona terkunci tidak diukir walau paling besar', () => {
     const lahan = kotak(0, 0, 100, 100);
     const besarTerkunci = kotak(0, 0, 80, 100);

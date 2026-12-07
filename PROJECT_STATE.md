@@ -318,3 +318,15 @@ sekali per sesi dengan kotak "Artinya untukmu" di tiap langkah, tips sekali per 
 dan opsi tol/ganjil-genap/BBM di Simulator Rute dilipat. Pro = tanpa tur dan tips, semua opsi terbuka. Mode di
 sessionStorage dan bisa diganti di Menu > Panduan.
 
+
+## Komentar kode untuk presentasi (6–7 Des 2026)
+
+Branch `docs/komentar-kode`: kepala berkas, docblock, dan komentar baris penting di 130 berkas kode tim
+(app, routes, database, resources/js, data/scripts, tests). Hanya komentar; sidik jari AST/token sama dengan
+sebelum, tes PHP 145 dan JS 103 lulus. Tag untuk Find: `[FR-xx]`, `[API]`, `[ALUR]`, `[POSTGIS]`, `[RUMUS]`,
+`[BR-6]`, `[DATA]`, `[CADANGAN]`, `[SUBPREF]`, `[MODE-PEMULA]`, `[BAGIAN]`.
+
+Temuan saat menulis komentar (belum diperbaiki): nomor WA listing dengan spasi/tanda hubung ditolak 422;
+konsumsi BBM desimal tidak bisa diisi; `panjang` akses lahan tidak terkirim; listener `zoomend` di
+`grupZoom` PetaExplorer tidak dilepas; label genangan Tangerang/Tangsel "Januari 2020" padahal Maret 2020.
+Komentar di seeder mengubah sidik versi data, jadi deploy Heroku berikutnya akan reseed penuh.

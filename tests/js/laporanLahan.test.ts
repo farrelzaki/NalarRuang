@@ -1,4 +1,8 @@
 // Tes logika murni laporan Uji Lahan (CSV dan HTML cetak). Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/laporanLahan.ts (dipakai Pages/Peta.tsx): unduh laporan Uji Lahan sebagai CSV
+// dan HTML siap cetak, termasuk tabel perbandingan skema (skemaLahan.ts). Keamanan: rumus CSV dinetralkan dan
+// teks dari server di-escape di HTML.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bangunCsv, bangunHtml, bagianLaporan, lepasHtml, selCsv, tabelSkema, angka } from '../../resources/js/lib/laporanLahan.ts';
@@ -27,6 +31,7 @@ const hasil = (tambahan = {}) =>
 const t = (id: string, en?: string) => id; // eslint-disable-line @typescript-eslint/no-unused-vars
 const bahan = (tambahan = {}) => ({ snap: snap(), hasil: hasil(), skema: [], waktu: new Date('2026-11-22T10:00:00Z'), t, locale: 'id-ID', ...tambahan });
 
+// Harapan: sel CSV dikutip bila berisi koma/petik, awalan rumus (mis. =, @, -) diberi petik agar netral, angka apa adanya.
 test('selCsv: kutip koma dan petik, netralkan awalan rumus, angka apa adanya', () => {
     assert.equal(selCsv('biasa'), 'biasa');
     assert.equal(selCsv('a,b'), '"a,b"');
@@ -39,6 +44,7 @@ test('selCsv: kutip koma dan petik, netralkan awalan rumus, angka apa adanya', (
     assert.equal(selCsv('baris\nbaru'), '"baris\nbaru"');
 });
 
+// Harapan: CSV diawali BOM, memuat bagian utama, angka berformat locale, rumus dari server dinetralkan.
 test('bangunCsv: BOM, bagian utama, angka berformat bahasa, rumus dari server dinetralkan', () => {
     const csv = bangunCsv(bahan());
     assert.equal(csv.charCodeAt(0), 0xfeff);
@@ -56,6 +62,7 @@ test('bangunCsv: BOM, bagian utama, angka berformat bahasa, rumus dari server di
     assert.ok(!csv.includes('Perbandingan skema'), 'tanpa skema tidak ada tabel');
 });
 
+// Harapan: tabel perbandingan skema hanya muncul bila ada dua skema atau lebih.
 test('bangunCsv dan bangunHtml: tabel perbandingan hanya bila ada dua skema atau lebih', () => {
     const a = buatSkema(snap(), hasil(), 'Skema <A>', 'a', 1)!;
     const b = buatSkema(snap(), hasil({ kapasitas: { jumlah: 400, satuan: 'unit', lantai: 14, luas_tapak_m2: 3000, luas_lantai_m2: 40000, kepadatan_per_ha: 320, parkir: { butuh: 100, muat: 120, jenis: 'mobil', lantai: 1 } } }), 'Skema B', 'b', 2)!;
@@ -72,6 +79,7 @@ test('bangunCsv dan bangunHtml: tabel perbandingan hanya bila ada dua skema atau
     assert.ok(!html.includes('Skema <A>'));
 });
 
+// Harapan: HTML laporan lengkap tanpa <script>, semua teks server di-escape (lepasHtml).
 test('bangunHtml: dokumen lengkap tanpa skrip, semua teks server dilepas', () => {
     const html = bangunHtml(bahan({ hasil: hasil({ wilayah: '<img src=x onerror=alert(1)>', catatan: ['<script>alert(1)</script>'] }) }));
     assert.ok(html.startsWith('<!doctype html>'));
@@ -84,6 +92,7 @@ test('bangunHtml: dokumen lengkap tanpa skrip, semua teks server dilepas', () =>
     assert.equal(lepasHtml(`<a href="x">'&'</a>`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;');
 });
 
+// Harapan: bagian kosong dibuang; info target dan larangan banjir ikut bila ada.
 test('bagianLaporan: bagian kosong dibuang; target dan larangan banjir ikut bila ada', () => {
     const bag = bagianLaporan(bahan({ snap: snap({ laranganBanjir: 2 }), hasil: hasil({ catatan: [], target: { diminta: 400, tercapai: false, jumlah: 321, maks: 321, kunci_ukuran: false, lantai: 12, ukuran: { nama: 'luas_rata_unit', nilai: 30 } } }) }));
     assert.ok(!bag.some((x) => x.judul === 'Catatan'));

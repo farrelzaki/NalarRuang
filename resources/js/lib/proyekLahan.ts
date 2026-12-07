@@ -7,14 +7,23 @@
  *
  * Riwayat dimulai ulang tiap lahan baru: saat lahan berpindah dari "belum ada" ke "ada" (selesai digambar) atau sebaliknya.
  * Lapisan (nama, kunci, urutan, masking) ditambahkan ke snapshot ini pada fase berikutnya; riwayatnya otomatis ikut.
+ *
+ * [FR-23] Pusat state desain Uji Lahan. Dipakai oleh: `Pages/Peta.tsx` (`useProyekLahan()`); tipe `SnapLahan` dipakai
+ * berkasLahan, simpanTab, skemaLahan, laporanLahan. Hook React tidak dites; logika undo/redo-nya dites lewat riwayat.ts.
+ * [BR-6] Snapshot hanya berisi desain lahan (bentuk, tipe, asumsi, zona, akses, ...), tidak memuat persona.
+ * [ALUR] aksi pengguna di panel/peta -> setter hook ini (`setZona`, `ubah`, ...) -> `catat` ke riwayat -> `snap` baru
+ *        -> Peta.tsx menyusun badan [API] POST /api/lahan -> hasil tampil di peta/panel.
  */
 import { useCallback, useRef, useState } from 'react';
 import type { Polygon } from 'geojson';
 import type { AksesLahanMasuk, AsumsiLahan, IntiLahanMasuk, PolaLahan, TipeLahan, ZonaLahan } from '@/types';
 import { atur, bisaRedo, bisaUndo, buatRiwayat, catat, redo as ulangi, undo as urungkan, type Riwayat } from './riwayat';
 
+/** Satu snapshot desain Uji Lahan: semua masukan yang dikirim ke POST /api/lahan, disimpan ke berkas, dan diundo/redo. */
 export type SnapLahan = {
+    /** Batas lahan (EPSG:4326, [lng, lat]); null = belum digambar. */
     geom: Polygon | null;
+    /** Tab tipe bangunan: rumah tapak, kos, apartemen, rumah pribadi. */
     tipe: TipeLahan;
     asumsi: AsumsiLahan;
     /** null = pola bawaan tipe. */
@@ -34,6 +43,7 @@ export type SnapLahan = {
     inti: IntiLahanMasuk[] | null;
 };
 
+/** Keadaan awal: belum ada lahan, tab rumah tapak, semua pengaturan bawaan (isiSisa aktif). */
 export const SNAP_AWAL: SnapLahan = { geom: null, tipe: 'rumah', asumsi: {}, pola: null, zona: null, akses: [], isiSisa: true, targetJumlah: null, kunciUkuran: false, laranganBanjir: null, inti: null };
 
 type Bidang = keyof SnapLahan;
@@ -41,8 +51,14 @@ type Pembaruan<T> = T | ((lama: T) => T);
 /** Pembaruan beberapa bidang sekaligus: objek sebagian, atau fungsi dari snapshot lama. */
 type PembaruanSebagian = Partial<SnapLahan> | ((lama: SnapLahan) => Partial<SnapLahan>);
 
+// Terima pembaruan bergaya setState: nilai langsung atau fungsi (lama) => baru.
 const nilaiDari = <T,>(p: Pembaruan<T>, lama: T): T => (typeof p === 'function' ? (p as (l: T) => T)(lama) : p);
 
+/**
+ * Hook state proyek Uji Lahan dengan undo/redo.
+ * Nilai balik: `snap` + tiap bidangnya, setter per bidang (`setGeom`, `setTipe`, ... `setInti`), `ubah` (banyak bidang
+ * sekaligus), `mulaiBaru`, `undo`, `redo`, dan penanda `bisaUndo`/`bisaRedo` untuk tombol.
+ */
 export function useProyekLahan() {
     const [riwayat, setRiwayat] = useState<Riwayat<SnapLahan>>(() => buatRiwayat(SNAP_AWAL));
     // Cermin sinkron: beberapa setter bisa dipanggil berturut-turut dalam satu event dan harus saling melihat hasilnya.
@@ -63,11 +79,13 @@ export function useProyekLahan() {
                 simpan(atur(baru));
                 return;
             }
+            // Perubahan sejenis (kunci sama) dalam JEDA_GABUNG (800 ms, riwayat.ts) digabung jadi satu langkah undo (mis. menyeret titik).
             simpan(catat(ref.current, baru, kunci, Date.now()));
         },
         [simpan],
     );
 
+    // Pabrik setter satu bidang: hasilnya berbentuk seperti setState dan memakai nama bidang sebagai kunci penggabungan.
     const bidang = useCallback(
         <K extends Bidang>(k: K) =>
             (p: Pembaruan<SnapLahan[K]>) =>
@@ -97,6 +115,7 @@ export function useProyekLahan() {
         return ref.current.kini;
     }, [simpan]);
 
+    /** Maju satu langkah; mengembalikan snapshot hasilnya, atau null bila tidak ada yang bisa di-redo. */
     const redo = useCallback((): SnapLahan | null => {
         if (!bisaRedo(ref.current)) return null;
         simpan(ulangi(ref.current));

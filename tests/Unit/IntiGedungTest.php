@@ -1,5 +1,10 @@
 <?php
 
+/**
+ * Tes unit App\Services\IntiGedung: penempatan ruang inti (lift + tangga) di gedung kos/apartemen Uji Lahan [FR-23].
+ * Dipakai LahanController (POST /api/lahan). Koordinat dalam meter lokal (bukan derajat). Logika murni.
+ */
+
 namespace Tests\Unit;
 
 use App\Services\IntiGedung;
@@ -25,6 +30,7 @@ class IntiGedungTest extends TestCase
         return $pusat;
     }
 
+    /** [RUMUS] Jumlah slot unit yang diganti inti = lebar muka inti dibagi lebar unit (dibulatkan naik); kos tidak punya lift (0). */
     public function test_slot_mengikuti_lebar_muka_inti(): void
     {
         $this->assertSame(2, IntiGedung::slot('apartemen', 'lift', 4.2));
@@ -35,6 +41,7 @@ class IntiGedungTest extends TestCase
         $this->assertSame(0, IntiGedung::slot('kos', 'lift', 3.0), 'kos tanpa lift');
     }
 
+    /** Apartemen 60 m: inti lift dua slot bersebelahan dekat titik acuan, satu tangga di tiap sayap. */
     public function test_apartemen_60_m_inti_lift_dekat_acuan_dan_tangga_di_kedua_sayap(): void
     {
         $pusat = $this->deret(60, 4.2, 10);
@@ -59,6 +66,7 @@ class IntiGedungTest extends TestCase
         $this->assertSame(['lift' => 1, 'tangga' => 3, 'slot' => 4], IntiGedung::ringkas($inti));
     }
 
+    /** Kos 150 m: tangga ditambah sampai semua unit <= JARAK_MAKS dari inti; tiap tangga kos selebar satu kamar. */
     public function test_semua_unit_cukup_dekat_ke_inti(): void
     {
         $pusat = $this->deret(150, 3.0, 5.5);
@@ -79,6 +87,7 @@ class IntiGedungTest extends TestCase
         }
     }
 
+    /** Gedung satu lantai, tipe rumah, atau gedung sangat kecil tidak diberi inti (array kosong). */
     public function test_satu_lantai_atau_gedung_kecil_tanpa_inti(): void
     {
         $pusat = $this->deret(60, 3.0, 5.5);
@@ -88,6 +97,7 @@ class IntiGedungTest extends TestCase
         $this->assertSame([], IntiGedung::pilih('apartemen', 4, [[0.0, 0.0], [4.2, 0.0], [8.4, 0.0]], [0, 0, 0], [], 4.2, 10));
     }
 
+    /** Dua zona bangunan terpisah masing-masing mendapat inti utama sendiri. */
     public function test_tiap_zona_bangunan_punya_inti_sendiri(): void
     {
         $a = $this->deret(30, 3.0, 5.5);
@@ -101,6 +111,7 @@ class IntiGedungTest extends TestCase
         $this->assertSame(2, $zona[$utama[1]['unit'][0]]);
     }
 
+    /** pasangManual(): pin pengguna dipasang ke slot terdekat dengan ukuran sama; pin jauh dilewati; lift di kos jadi tangga. */
     public function test_posisi_manual_di_slot_terdekat_pin_dengan_ukuran_sama(): void
     {
         $pusat = $this->deret(60, 4.2, 10);
@@ -126,6 +137,7 @@ class IntiGedungTest extends TestCase
         $this->assertCount(1, $kos[0]['unit']);
     }
 
+    /** jauh(): menghitung unit yang berjarak > 20 m dari inti terdekat (0 bila inti otomatis). */
     public function test_jauh_menghitung_unit_lebih_dari_20_m_dari_inti(): void
     {
         $pusat = $this->deret(60, 4.2, 10);

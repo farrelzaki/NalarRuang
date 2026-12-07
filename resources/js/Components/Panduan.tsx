@@ -3,13 +3,35 @@
  * Tiap langkah menyorot satu fitur dan baru bisa dilanjutkan setelah pengguna benar-benar mencobanya
  * (klik tombol, mengetik lalu menekan Enter, atau mengklik peta). Melewati tur memunculkan peringatan.
  * Muncul sekali per peramban (tanda di localStorage, bukan preferensi persona), bisa dibuka lagi dari menu.
+ *
+ * Pemakai:
+ *   - Pages/Peta.tsx: merender <Panduan> dan memanggil `sudahLihatPanduan()` untuk membuka tur lengkap
+ *     otomatis (kecuali mode Pro). Prop `pemula` diisi true saat mode Newbie [MODE-PEMULA].
+ *   - Components/MenuPersona.tsx: menampilkan `DAFTAR_PAKET` di Menu > Panduan [FR-18].
+ *
+ * [BR-6] Yang disimpan di localStorage HANYA tanda "tur sudah selesai" (kunci `nr-panduan-v1`),
+ * bukan pilihan persona; persona tetap hanya di sessionStorage dan tidak pernah dikirim ke server.
+ *
+ * Cara kerja singkat:
+ *   1. Tiap langkah menunjuk elemen lewat atribut `data-tur="..."` (persona, mode, cari, filter, layer, alat,
+ *      peta, rute, lahan, menu) yang dipasang di komponen lain (Pencarian, PanelKananPeta, BilahAlat, Map/).
+ *   2. Elemen target diukur (getBoundingClientRect) lalu dikelilingi empat panel pemblokir: hanya target bisa diklik.
+ *   3. Pendengar event global (fase capture) mendeteksi klik/submit di dalam target -> langkah ditandai tuntas
+ *      dan tombol Lanjut terbuka.
+ *
+ * Daftar isi: sudahLihatPanduan, LANGKAH (isi tur), PaketPanduan/DAFTAR_PAKET (tur per fitur), komponen Panduan.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBahasa, type Dwi } from '@/lib/bahasa';
 import { Ikon } from './Dasar';
 
+// Kunci localStorage. Akhiran -v1: naikkan versinya bila isi tur berubah besar agar semua pengguna melihatnya lagi.
 const KUNCI = 'nr-panduan-v1';
 
+/**
+ * true bila tur pernah diselesaikan/dilewati di peramban ini. Dipanggil Peta.tsx saat memutuskan membuka tur.
+ * [CADANGAN] localStorage bisa melempar error (mode privat/diblokir) -> dianggap belum pernah (false).
+ */
 export function sudahLihatPanduan(): boolean {
     try {
         return localStorage.getItem(KUNCI) === 'selesai';
@@ -18,6 +40,7 @@ export function sudahLihatPanduan(): boolean {
     }
 }
 
+/** Simpan tanda tur selesai di localStorage (bukan data pribadi, bukan persona). */
 function tandaiSelesai() {
     try {
         localStorage.setItem(KUNCI, 'selesai');
@@ -28,9 +51,18 @@ function tandaiSelesai() {
 
 /** klik: pengguna harus mengklik target; kirim: harus mengisi kolom lalu menekan Enter. */
 type Syarat = 'klik' | 'kirim';
-/** `pemula` = penjelasan tambahan berbahasa sehari-hari yang hanya tampil di mode Newbie. */
+/**
+ * Satu langkah tur. `target` = nilai `data-tur` elemen yang disorot (tanpa target = kartu di tengah layar).
+ * `judul`/`isi`/`tugas`/`berhasil` = pasangan teks [Indonesia, Inggris]; `tugas` tampil sebelum syarat
+ * dipenuhi, `berhasil` sesudahnya.
+ * `pemula` = penjelasan tambahan berbahasa sehari-hari yang hanya tampil di mode Newbie [MODE-PEMULA].
+ */
 type Langkah = { target?: string; ikon: string; judul: Dwi; isi: Dwi; pemula?: Dwi; syarat?: Syarat; tugas?: Dwi; berhasil?: Dwi };
 
+// ===== [BAGIAN] Isi tur lengkap (urutan langkah = urutan tampil) =====
+// Target -> fitur: persona [FR-19], mode (saklar Tempat/Persona/Rumah) + cari [FR-05]/[FR-06],
+// filter (centang kota + persona) [FR-15], layer [FR-03], alat & peta [FR-08]/[FR-09],
+// rute [FR-16]/[FR-11], lahan [FR-23], menu [FR-18]/[FR-20]. Langkah 'menu' tanpa syarat (hanya informasi).
 const LANGKAH: Langkah[] = [
     {
         ikon: 'map-pin',
@@ -187,9 +219,11 @@ const LANGKAH: Langkah[] = [
     },
 ];
 
+// ===== [BAGIAN] Paket panduan per fitur (Menu > Panduan) =====
 /** Paket panduan yang bisa dipilih di Menu > Panduan: tur lengkap atau satu fitur saja. */
 export type PaketPanduan = 'lengkap' | 'persona' | 'cari' | 'layer' | 'rute' | 'lahan';
 
+// Paket -> daftar `target` langkah yang diambil dari LANGKAH (bukan salinan teks, jadi isi selalu sinkron).
 const ISI_PAKET: Record<Exclude<PaketPanduan, 'lengkap'>, string[]> = {
     persona: ['persona'],
     cari: ['mode', 'cari', 'filter'],
@@ -198,6 +232,7 @@ const ISI_PAKET: Record<Exclude<PaketPanduan, 'lengkap'>, string[]> = {
     lahan: ['lahan'],
 };
 
+/** Kartu pilihan paket yang ditampilkan MenuPersona.tsx di Menu > Panduan. */
 export const DAFTAR_PAKET: { kunci: PaketPanduan; ikon: string; judul: Dwi; isi: Dwi }[] = [
     { kunci: 'lengkap', ikon: 'book-open', judul: ['Tur lengkap', 'Full tour'], isi: ['Semua fitur utama, langkah demi langkah.', 'Every main feature, step by step.'] },
     { kunci: 'persona', ikon: 'users', judul: ['Persona', 'Personas'], isi: ['Mengganti persona yang menentukan skor.', 'Switch the personas that drive the scores.'] },
@@ -207,12 +242,15 @@ export const DAFTAR_PAKET: { kunci: PaketPanduan; ikon: string; judul: Dwi; isi:
     { kunci: 'lahan', ikon: 'scan', judul: ['Uji Lahan', 'Site Test'], isi: ['Gambar lahan dan hitung kapasitasnya.', 'Draw a site and estimate its capacity.'] },
 ];
 
+/** Ambil langkah untuk paket terpilih: 'lengkap' = semua, selain itu disaring menurut target ISI_PAKET. */
 function langkahPaket(paket: PaketPanduan): Langkah[] {
     if (paket === 'lengkap') return LANGKAH;
     const isi = ISI_PAKET[paket];
     return LANGKAH.filter((l) => l.target && isi.includes(l.target));
 }
 
+// ===== [BAGIAN] Komponen tur =====
+/** Kotak sorotan dalam piksel layar (koordinat viewport, sudah diberi margin 6 px di tiap sisi). */
 type Kotak = { top: number; left: number; width: number; height: number };
 
 type PanduanProps = {
@@ -225,6 +263,14 @@ type PanduanProps = {
     pemula?: boolean;
 };
 
+/**
+ * Overlay tur interaktif. State penting:
+ *   - `i`         : indeks langkah aktif.
+ *   - `kotak`     : posisi elemen target yang disorot (null = tanpa sorotan).
+ *   - `posisi`    : posisi kartu penjelasan (null = belum diukur, kartu disembunyikan).
+ *   - `tuntasSet` : indeks langkah yang syaratnya sudah dipenuhi pengguna.
+ *   - `peringatan`: dialog "Yakin lewati panduan?" sedang tampil.
+ */
 export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = false }: PanduanProps) {
     const daftar = langkahPaket(paket);
     const { t } = useBahasa();
@@ -235,11 +281,13 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
     const [peringatan, setPeringatan] = useState(false);
     const kartu = useRef<HTMLDivElement>(null);
     const lanjutRef = useRef<HTMLButtonElement>(null);
+    // Simpan callback terbaru di ref agar efek di bawah tidak perlu dijalankan ulang tiap induk merender.
     const bersihkanRef = useRef(onBersihkan);
     bersihkanRef.current = onBersihkan;
     const l = daftar[i];
     const akhir = i === daftar.length - 1;
     const tuntas = tuntasSet.includes(i);
+    // Langkah bersyarat mengunci tombol Lanjut sampai pengguna benar-benar mencoba fiturnya.
     const terkunci = !!l.syarat && !tuntas;
     // Target yang hampir selebar layar (peta) tidak disorot dengan kotak; layar lain dikunci lewat CSS.
     const targetPeta = l.target === 'peta';
@@ -256,8 +304,10 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
         if (!l.syarat || !l.target) return;
         const target = l.target;
         const cek = (e: Event) => {
+            // Abaikan event yang terjadi di luar elemen target.
             const el = document.querySelector<HTMLElement>(`[data-tur="${target}"]`);
             if (!el || !(e.target instanceof Node) || !el.contains(e.target)) return;
+            // Syarat 'kirim': formulir yang disubmit harus berisi teks (kolom kosong tidak dihitung).
             if (l.syarat === 'kirim') {
                 const isi = el.querySelector<HTMLInputElement>('input');
                 if (!isi || !isi.value.trim()) return;
@@ -265,6 +315,7 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
             setTuntasSet((x) => (x.includes(i) ? x : [...x, i]));
         };
         const peristiwa = l.syarat === 'kirim' ? 'submit' : 'click';
+        // `true` = fase capture: event tertangkap sebelum komponen lain sempat menghentikan propagasinya.
         document.addEventListener(peristiwa, cek, true);
         return () => document.removeEventListener(peristiwa, cek, true);
     }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -274,6 +325,7 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
         const ukur = () => {
             const el = l.target && !targetPeta ? document.querySelector<HTMLElement>(`[data-tur="${l.target}"]`) : null;
             const r = el?.getBoundingClientRect();
+            // Lebar 0 = elemen tersembunyi -> tanpa sorotan. Margin 6 px agar sorotan tidak menempel tepi target.
             setKotak(r && r.width > 0 ? { top: r.top - 6, left: r.left - 6, width: r.width + 12, height: r.height + 12 } : null);
         };
         ukur();
@@ -298,16 +350,20 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
             setPosisi({ top: Math.max(16, (vh - h) / 2), left: Math.max(16, (vw - w) / 2) });
             return;
         }
+        // Utamakan kartu 12 px di bawah target; bila tidak muat di layar (sisa 16 px), pindah ke atas target.
+        // Secara horizontal kartu dipusatkan ke target lalu dijepit agar tetap 16 px dari tepi layar.
         const bawah = kotak.top + kotak.height + 12;
         const top = bawah + h <= vh - 16 ? bawah : Math.max(16, kotak.top - h - 12);
         const left = Math.min(Math.max(16, kotak.left + kotak.width / 2 - w / 2), vw - w - 16);
         setPosisi({ top, left });
     }, [kotak, i, tuntas, peringatan, targetPeta]);
 
+    // Aksesibilitas: pindahkan fokus keyboard ke tombol Lanjut begitu tombol itu bisa dipakai.
     useEffect(() => {
         if (!terkunci) lanjutRef.current?.focus();
     }, [i, tuntas, peringatan]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // Escape tidak langsung menutup tur; ia memunculkan peringatan "Yakin lewati panduan?".
     useEffect(() => {
         const tombol = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
@@ -328,8 +384,11 @@ export function Panduan({ onSelesai, onBersihkan, paket = 'lengkap', pemula = fa
     // Empat panel pemblokir mengelilingi target: hanya target yang bisa diklik, sisanya terkunci.
     const vw = typeof window === 'undefined' ? 0 : window.innerWidth;
     const vh = typeof window === 'undefined' ? 0 : window.innerHeight;
+    // Target hanya bisa diklik pada langkah bersyarat; langkah informasi menutup target dengan panel kelima.
     const bolehKlikTarget = !!l.syarat && !!kotak;
 
+    // Render: (a) sorotan + 4 pemblokir di sekeliling target, atau layar redup bila tanpa target
+    // (langkah 'peta' tanpa pemblokir agar peta bisa diklik); (b) kartu berisi teks langkah atau dialog peringatan.
     return (
         <div className={`nr-tur${targetPeta ? ' nr-tur--peta' : ''}`} role="dialog" aria-modal="true" aria-labelledby="nr-tur-judul">
             {kotak ? (

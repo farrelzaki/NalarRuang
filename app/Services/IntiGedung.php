@@ -12,6 +12,15 @@ namespace App\Services;
  * Inti utama tiap zona bangunan diletakkan pada unit terdekat ke titik acuan (lobi, gerbang, atau pusat zona). Selama masih
  * ada unit yang berjarak lebih dari JARAK_MAKS dari inti terdekat, tangga ditambah pada unit yang menjangkau unit belum
  * terlayani paling banyak, jadi tangga kira-kira tiap dua kali JARAK_MAKS. Gedung satu lantai tidak butuh inti.
+ *
+ * [FR-23] PERAN DALAM SISTEM
+ * - Dipanggil App\Http\Controllers\Api\LahanController ([API] POST /api/lahan) setelah petak unit dibuat di PostGIS:
+ *   controller mengirim pusat tiap unit (meter, proyeksi datar) lalu menandai unit terpilih sebagai lift/tangga.
+ *   Dites di tests/Unit/IntiGedungTest.php.
+ * - Semua jarak di sini Euclidean (hypot) dalam meter, karena koordinat sudah diproyeksikan; tidak ada query basis data.
+ *
+ * DAFTAR ISI: fungsiUtama(), slot(), pilih() (otomatis), pasangManual() (pin pengguna), jauh() (peringatan),
+ * ringkas() (ringkasan respons), lalu pembantu privat kelompok(), tetangga(), terdekat(), rata().
  */
 class IntiGedung
 {
@@ -21,10 +30,10 @@ class IntiGedung
         'kos' => ['tangga' => 2.5],
     ];
 
-    /** Jarak terjauh unit ke inti terdekat (m), diukur antarpusat. */
+    /** [RUMUS] Jarak terjauh unit ke inti terdekat (m), diukur antarpusat. Unit lebih jauh dari ini memicu tangga tambahan. */
     public const JARAK_MAKS = 20.0;
 
-    /** Fungsi inti utama per tipe. */
+    /** Fungsi inti utama per tipe: apartemen = lift, kos = tangga, tipe lain (rumah tapak/pribadi) = null (tanpa inti). */
     public static function fungsiUtama(string $tipe): ?string
     {
         return match ($tipe) {
@@ -34,7 +43,7 @@ class IntiGedung
         };
     }
 
-    /** Jumlah slot unit yang dipakai satu inti: muka inti dibagi lebar unit, dibulatkan ke atas (minimal 1). */
+    /** [RUMUS] Jumlah slot unit yang dipakai satu inti: ceil(muka inti / lebar unit), minimal 1. Contoh lift apartemen 7 m, unit 4,5 m -> 2 slot. */
     public static function slot(string $tipe, string $fungsi, float $lebarUnit): int
     {
         $muka = self::MUKA[$tipe][$fungsi] ?? 0.0;
@@ -46,7 +55,11 @@ class IntiGedung
     }
 
     /**
-     * Pilih unit yang menjadi ruang inti.
+     * Pilih unit yang menjadi ruang inti (penempatan OTOMATIS, dipakai bila pengguna tidak menaruh pin inti sendiri).
+     * Algoritma per zona bangunan (rakus/greedy, mirip set cover):
+     *  1. inti utama di unit terdekat ke titik acuan;
+     *  2. ulangi: pilih unit yang menjangkau (<= JARAK_MAKS) paling banyak unit belum terlayani, jadikan tangga;
+     *  3. berhenti bila semua unit terlayani atau unit tersisa terlalu sedikit.
      *
      * @param  list<array{0: float, 1: float}>  $pusat  pusat tiap unit (meter, proyeksi datar)
      * @param  list<int|string>  $zona  zona bangunan tiap unit (sejajar $pusat)
@@ -64,6 +77,7 @@ class IntiGedung
         $slotUtama = self::slot($tipe, $utama, $lebarUnit);
         $slotTangga = self::slot($tipe, 'tangga', $lebarUnit);
 
+        // Kelompokkan indeks unit per zona bangunan: tiap gedung terpisah mendapat inti sendiri.
         $perZona = [];
         foreach ($zona as $i => $z) {
             $perZona[(string) $z][] = $i;
@@ -75,6 +89,7 @@ class IntiGedung
             if (count($daftar) < $slotUtama + 2) {
                 continue;
             }
+            // [CADANGAN] Tanpa titik acuan (lobi/gerbang), inti utama diletakkan dekat titik rata-rata (pusat) unit zona ini.
             $titik = $acuan[$z] ?? self::rata(array_map(fn ($i) => $pusat[$i], $daftar));
             $terpakai = [];
             $inti = [];
@@ -104,6 +119,7 @@ class IntiGedung
             };
             $layani($inti[0]['unit']);
             $catat($inti[0]['unit']);
+            // Ulangi selama masih ada unit belum terlayani DAN unit bebas cukup untuk satu tangga lagi (sisakan minimal 1 unit hunian).
             while (count($terlayani) < count($daftar) && count($daftar) - count($terpakai) > $slotTangga + 1) {
                 $pilih = null;
                 $skor = 0;
@@ -111,6 +127,7 @@ class IntiGedung
                     if (isset($terpakai[$i])) {
                         continue;
                     }
+                    // Skor calon = berapa unit belum terlayani dalam radius JARAK_MAKS dari unit ini.
                     $s = 0;
                     foreach ($tetangga[$i] as $j) {
                         $s += isset($terlayani[$j]) ? 0 : 1;
@@ -141,7 +158,7 @@ class IntiGedung
     public const JARAK_PIN_MAKS = 15.0;
 
     /**
-     * Posisi inti yang ditentukan pengguna (digeser di peta). Tiap pin, berurutan, memakai unit terdekat yang belum dipakai
+     * Posisi inti yang ditentukan pengguna (digeser di peta; dikirim sebagai `inti` di POST /api/lahan, paling banyak PIN_MAKS). Tiap pin, berurutan, memakai unit terdekat yang belum dipakai
      * sebagai benih lalu tetangga sederet sesuai ukuran fungsinya, jadi bentuk inti sama dengan penempatan otomatis. Tidak ada
      * tangga yang ditambah otomatis; kos tanpa lift (`lift` diperlakukan `tangga`).
      *
@@ -158,6 +175,7 @@ class IntiGedung
         $terpakai = [];
         $hasil = [];
         foreach ($pin as $k => $p) {
+            // Kos tidak punya lift: pin 'lift' diturunkan jadi 'tangga'.
             $fungsi = $tipe === 'kos' || $p['fungsi'] !== 'lift' ? 'tangga' : 'lift';
             $slot = self::slot($tipe, $fungsi, $lebarUnit);
             $bebas = array_values(array_filter($daftar, fn ($i) => ! isset($terpakai[$i])));
@@ -165,9 +183,11 @@ class IntiGedung
                 break;
             }
             $benih = self::terdekat($bebas, $pusat, $p['titik']);
+            // Pin yang jatuh di luar gedung (lebih dari JARAK_PIN_MAKS dari unit mana pun) diabaikan, bukan galat.
             if (hypot($pusat[$benih][0] - $p['titik'][0], $pusat[$benih][1] - $p['titik'][1]) > self::JARAK_PIN_MAKS) {
                 continue;
             }
+            // Pin pertama yang berhasil dipasang menjadi inti utama.
             $hasil[] = ['fungsi' => $fungsi, 'utama' => $hasil === [], 'unit' => self::kelompok($benih, $slot, $daftar, $pusat, $terpakai, $lebarUnit, $jarakSeberang), 'pin' => $k];
         }
 
@@ -231,6 +251,8 @@ class IntiGedung
     {
         $grup = [$benih];
         $terpakai[$benih] = true;
+        // Radius pencarian tetangga: cukup untuk (slot - 1) unit di kiri-kanan benih, tetapi selalu di bawah jarak ke unit seberang
+        // koridor. Toleransi 0,3 m menyerap galat pembulatan geometri.
         $batas = min(($slot - 1) * $lebarUnit + 0.3, $jarakSeberang - 0.3);
         $calon = [];
         foreach ($daftar as $i) {
@@ -257,6 +279,8 @@ class IntiGedung
 
     /**
      * Unit-unit yang berjarak paling jauh $r dari tiap unit (termasuk dirinya), dicari lewat sel kisi selebar $r.
+     * Indeks spasial sederhana (spatial hashing): tiap unit hanya dibandingkan dengan unit di 3 x 3 sel sekitarnya,
+     * bukan dengan semua unit, jadi tetap cepat untuk gedung ratusan unit.
      *
      * @param  list<int>  $daftar
      * @return array<int, list<int>>
@@ -286,7 +310,7 @@ class IntiGedung
         return $hasil;
     }
 
-    /** @param list<int> $daftar */
+    /** Indeks unit di $daftar yang pusatnya paling dekat ke $titik (seri: yang pertama). @param list<int> $daftar */
     private static function terdekat(array $daftar, array $pusat, array $titik): int
     {
         $pilih = $daftar[0];
@@ -302,7 +326,7 @@ class IntiGedung
         return $pilih;
     }
 
-    /** @param list<array{0: float, 1: float}> $titik */
+    /** Titik rata-rata (centroid sederhana) dari sekumpulan titik. @param list<array{0: float, 1: float}> $titik */
     private static function rata(array $titik): array
     {
         $n = max(1, count($titik));

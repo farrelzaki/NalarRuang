@@ -3,6 +3,20 @@
  * atas evaluasi tim 29 Nov 2026). Pencarian memakai GET /api/perumahan/cari untuk seluruh Jabodetabek;
  * teks, tipe, dan harga disaring di klien agar kontrak API yang dibekukan tidak berubah.
  * Token kelola disimpan di localStorage perangkat penjual (bukan preferensi persona, bukan data pribadi).
+ *
+ * [FR-24] Dirender Pages/Peta.tsx saat `panelKiri === 'listing'` (dibuka dari mode pencarian 'rumah' di Pencarian.tsx).
+ * Komponen ini TIDAK memanggil API langsung; semua permintaan lewat callback dari Peta.tsx:
+ *   [ALUR] buka panel -> Peta.tsx muatListing() -> [API] GET /api/perumahan/cari?bbox=BBOX_JABODETABEK (api.perumahan.cari)
+ *          -> prop `fc` -> saringListing() di klien -> daftar hasil -> klik -> onPilih -> peta terbang ke titik (FR-07).
+ *   [ALUR] "Pasang listing" -> onTambah(true) -> pengguna klik peta (titikBaru) -> FormListing -> onUnggah
+ *          -> [API] POST /api/perumahan (api.perumahan.unggah) -> token_kelola disimpan Peta.tsx ke localStorage.
+ *   [ALUR] "Hapus listing saya" (hanya bila token ada di perangkat ini) -> onHapus
+ *          -> [API] DELETE /api/perumahan/{id} dengan token_kelola (api.perumahan.hapus).
+ * Batas cakupan: harga hanya indikatif; kontak langsung lewat WhatsApp, tidak ada transaksi/pembayaran.
+ *
+ * Daftar isi: TIPE_LISTING/SATUAN/BATAS_HARGA (label & pilihan filter), kunciToken/tokenListing (token di localStorage),
+ * saringListing (filter murni), PanelListing (kerangka panel + daftar), DetailListing (kartu listing terpilih),
+ * FormListing (formulir pasang listing).
  */
 import { useMemo, useState, type FormEvent } from 'react';
 import { useBahasa, type Dwi } from '@/lib/bahasa';
@@ -10,8 +24,11 @@ import { cx } from '@/lib/nalar';
 import type { HargaSatuan, PerumahanFeatureCollection, PerumahanProperties, PerumahanRequest, TipePerumahan } from '@/types/perumahan';
 import { Ikon, Keadaan } from './Dasar';
 
+/** Label dwibahasa tipe listing; diekspor juga untuk dropdown formulir. */
 export const TIPE_LISTING: Record<TipePerumahan, Dwi> = { rumah: ['Rumah', 'House'], kos: ['Kos', 'Boarding room'], apartemen: ['Apartemen', 'Apartment'] };
+/** Label satuan harga: 'jual' = harga jual, sisanya sewa per bulan / per tahun (sama dengan HARGA_SATUAN di server). */
 const SATUAN: Record<HargaSatuan, Dwi> = { jual: ['dijual', 'for sale'], sewa_bulan: ['/bulan', '/month'], sewa_tahun: ['/tahun', '/year'] };
+/** Pilihan filter harga maksimum (Rupiah). Satu daftar untuk jual dan sewa: ambang kecil cocok untuk sewa, besar untuk jual. */
 const BATAS_HARGA: { nilai: number | null; label: Dwi }[] = [
     { nilai: null, label: ['Semua harga', 'Any price'] },
     { nilai: 2_000_000, label: ['≤ Rp2 jt', '≤ Rp2M'] },
@@ -21,8 +38,14 @@ const BATAS_HARGA: { nilai: number | null; label: Dwi }[] = [
     { nilai: 2_000_000_000, label: ['≤ Rp2 M', '≤ Rp2B'] },
 ];
 
+/**
+ * Kunci localStorage untuk token kelola listing `id`. Dipakai juga Peta.tsx untuk menyimpan (setelah unggah) dan
+ * menghapus (setelah hapus) token. Token = pengganti akun: bukti bahwa perangkat ini pemasang listing tersebut.
+ */
 export const kunciToken = (id: number) => `nr-perumahan-token-${id}`;
+/** Baca token kelola listing `id` dari perangkat ini; null bila tidak ada. */
 export function tokenListing(id: number): string | null {
+    // [CADANGAN] localStorage bisa melempar galat (mode privat / diblokir): anggap saja token tidak ada.
     try {
         return localStorage.getItem(kunciToken(id));
     } catch {
@@ -30,21 +53,33 @@ export function tokenListing(id: number): string | null {
     }
 }
 
+/** Format Rupiah gaya Indonesia, mis. Rp500.000.000. */
 const rupiah = (n: number) => `Rp${n.toLocaleString('id-ID')}`;
 
-/** Saring listing menurut teks (nama/deskripsi), tipe, dan harga maksimum; logika murni. */
+/**
+ * Saring listing menurut teks (nama/deskripsi), tipe, dan harga maksimum; logika murni.
+ * Penyaringan sengaja di klien supaya kontrak GET /api/perumahan/cari yang beku tidak perlu parameter baru.
+ * @returns larik Feature yang lolos (kosong bila `fc` belum dimuat).
+ */
 export function saringListing(fc: PerumahanFeatureCollection | null, kueri: string, tipe: TipePerumahan | null, hargaMaks: number | null) {
     if (!fc) return [];
+    // Kueri dipecah per kata (tanpa membedakan huruf besar/kecil); listing harus memuat SEMUA kata (logika AND).
     const kata = kueri.toLowerCase().split(/\s+/).filter(Boolean);
     return fc.features.filter((f) => {
         const p = f.properties;
         if (tipe && p.tipe !== tipe) return false;
+        // Saat filter harga aktif, listing tanpa harga ikut disembunyikan.
         if (hargaMaks != null && (p.harga == null || p.harga > hargaMaks)) return false;
         const teks = `${p.nama} ${p.deskripsi ?? ''}`.toLowerCase();
         return kata.every((k) => teks.includes(k));
     });
 }
 
+/**
+ * Props dari Pages/Peta.tsx. `fc` = hasil GET /api/perumahan/cari (null sebelum dimuat), `kueri` = kata kunci dari
+ * kotak pencarian, `aktif` = id listing terpilih. onUnggah/onHapus mengembalikan Promise agar formulir bisa
+ * menampilkan status kirim dan galat.
+ */
 type Props = {
     fc: PerumahanFeatureCollection | null;
     memuat: boolean;
@@ -61,11 +96,16 @@ type Props = {
     onTutup: () => void;
 };
 
+/**
+ * [FR-24] Panel kiri listing rumah: filter tipe & harga, kartu detail listing terpilih, daftar hasil, dan tombol
+ * "Pasang listing". Dalam mode `tambah` isinya diganti FormListing.
+ */
 export function PanelListing(props: Props) {
     const { t } = useBahasa();
     const [tipe, setTipe] = useState<TipePerumahan | null>(null);
     const [hargaMaks, setHargaMaks] = useState<number | null>(null);
     const hasil = useMemo(() => saringListing(props.fc, props.kueri, tipe, hargaMaks), [props.fc, props.kueri, tipe, hargaMaks]);
+    // Listing terpilih dicari dari seluruh `fc` (bukan `hasil`), jadi detailnya tetap tampil walau tersaring filter.
     const terpilih = props.fc?.features.find((f) => f.properties.id === props.aktif) ?? null;
 
     return (
@@ -121,6 +161,7 @@ export function PanelListing(props: Props) {
                         ) : (
                             hasil.map((f) => {
                                 const p = f.properties;
+                                // GeoJSON menyimpan koordinat sebagai [lng, lat] (urutan x, y), bukan [lat, lng].
                                 const [lng, lat] = f.geometry.coordinates;
                                 return (
                                     <button key={p.id} type="button" className="nr-top3__item nr-listing__item" aria-selected={props.aktif === p.id} onClick={() => props.onPilih(p, { lat, lng })}>
@@ -151,10 +192,15 @@ export function PanelListing(props: Props) {
     );
 }
 
+/**
+ * Kartu detail listing terpilih: nama, tipe, harga, deskripsi, tautan WhatsApp, dan tombol hapus.
+ * Tombol hapus hanya muncul bila token kelola listing ini tersimpan di perangkat ini (pemasangnya).
+ */
 function DetailListing({ p, onHapus }: { p: PerumahanProperties; onHapus: Props['onHapus'] }) {
     const { t } = useBahasa();
     const token = tokenListing(p.id);
     const [menghapus, setMenghapus] = useState(false);
+    // Tautan wa.me butuh nomor format internasional tanpa '+': buang non-digit, lalu ganti awalan 0 dengan 62 (Indonesia).
     return (
         <div className="nr-listing__detail">
             <strong className="nr-listing__nama">{p.nama}</strong>
@@ -185,6 +231,11 @@ function DetailListing({ p, onHapus }: { p: PerumahanProperties; onHapus: Props[
     );
 }
 
+/**
+ * [FR-24] Formulir pasang listing. Lokasi diambil dari klik peta (`titik`), lalu nama, tipe, harga indikatif + satuan,
+ * nomor WhatsApp, dan deskripsi. Setelah berhasil, formulir berganti menjadi layar "Listing terpasang!" yang
+ * menampilkan token kelola (kode hapus) untuk dicatat.
+ */
 function FormListing({ titik, onBatal, onUnggah }: { titik: { lat: number; lng: number } | null; onBatal: () => void; onUnggah: Props['onUnggah'] }) {
     const { t } = useBahasa();
     const [nama, setNama] = useState('');
@@ -195,6 +246,7 @@ function FormListing({ titik, onBatal, onUnggah }: { titik: { lat: number; lng: 
     const [deskripsi, setDeskripsi] = useState('');
     const [mengirim, setMengirim] = useState(false);
     const [galat, setGalat] = useState<string | null>(null);
+    // Token kelola dari respons POST /api/perumahan; terisi = unggah berhasil.
     const [token, setToken] = useState<string | null>(null);
 
     if (token) {
@@ -210,11 +262,13 @@ function FormListing({ titik, onBatal, onUnggah }: { titik: { lat: number; lng: 
         );
     }
 
+    /** [API] POST /api/perumahan lewat onUnggah. Validasi utama (nomor WA, batas Jabodetabek) tetap di server (422 -> `galat`). */
     const kirim = (e: FormEvent) => {
         e.preventDefault();
         if (!titik || !nama.trim() || !wa.trim()) return;
         setMengirim(true);
         setGalat(null);
+        // Harga boleh diketik dengan titik/spasi ("500.000.000"); ambil digitnya saja. Satuan hanya dikirim bila harga diisi.
         const angka = harga.replace(/\D/g, '');
         onUnggah({ nama: nama.trim(), deskripsi: deskripsi.trim() || undefined, tipe, harga: angka ? Number(angka) : undefined, harga_satuan: angka ? satuan : undefined, kontak_wa: wa.trim(), lat: titik.lat, lng: titik.lng })
             .then((r) => setToken(r.token_kelola))

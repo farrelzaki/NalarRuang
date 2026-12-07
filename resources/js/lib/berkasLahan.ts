@@ -11,6 +11,15 @@
  * Preferensi persona TIDAK ikut tersimpan (SRS 5.2, Business Rule 6): berkas hanya memuat desain lahan, bukan profil pengguna.
  *
  * Berkas ini hanya mengimpor tipe, supaya bisa dites langsung oleh node.
+ *
+ * [FR-23] [BR-6] Dipakai oleh: `Pages/Peta.tsx` (tombol Simpan/Buka/Unduh GeoJSON di Uji Lahan) dan `lib/simpanTab.ts`
+ * (simpanan otomatis tab memakai `bungkusProyek` + `bacaBerkas` yang sama). Dites di `tests/js/berkasLahan.test.ts`.
+ * [ALUR] Simpan: snapshot `SnapLahan` (proyekLahan.ts) -> `bungkusProyek` -> JSON -> unduh.
+ *        Buka: teks berkas -> `bacaBerkas` (validasi + pembersihan) -> `DesainImpor` -> dipulihkan ke state lalu dihitung ulang
+ *        lewat POST /api/lahan (ringkasan di berkas tidak dipercaya).
+ *
+ * Daftar isi: konstanta batas -> tipe `BerkasProyek` -> `periksaPoligon` -> `bungkusProyek` -> pembaca bagian (asumsi, zona,
+ * akses, inti, poligonPertama) -> `bacaBerkas` -> `bangunGeoJSON` -> `namaBerkas`.
  */
 import type { Feature, FeatureCollection, Geometry, Polygon } from 'geojson';
 import type { AksesLahanMasuk, AsumsiLahan, IntiLahanMasuk, JenisAkses, JenisZona, LahanResponse, PolaLahan, TipeLahan, ZonaLahan } from '@/types';
@@ -18,18 +27,23 @@ import type { SnapLahan } from './proyekLahan.ts';
 import { LUAS_MAKS_M2, luasM2 } from './batasLahan.ts';
 import { PIN_MAKS } from './intiLahan.ts';
 
+// Penanda isi berkas proyek. `VERSI` dinaikkan bila skema berkas berubah; berkas versi lebih baru ditolak di `bacaBerkas`.
 export const FORMAT = 'nalarruang-uji-lahan';
 export const VERSI = 1;
 export const EKSTENSI = '.nalarruang.json';
 
 /** Batas Jabodetabek yang sama dengan batas peta (PetaMapLibre) dan POST /api/lahan. */
 const BATAS = { barat: 106.15, selatan: -6.85, timur: 107.35, utara: -5.85 };
+// Batas keamanan untuk berkas dari luar: titik sudut per poligon, jumlah zona, jumlah gerbang/pintu, target unit,
+// dan ukuran teks berkas (2 juta karakter) supaya berkas raksasa tidak membekukan peramban.
 const TITIK_MAKS = 200;
 const ZONA_MAKS = 12;
 const AKSES_MAKS = 6;
 const TARGET_MAKS = 50000;
 const UKURAN_MAKS = 2_000_000;
 
+// Daftar putih nilai yang diterima dari berkas: tipe bangunan, pola sah per tipe, jenis zona, jenis akses,
+// dan kunci asumsi yang boleh dibaca (kunci lain diabaikan).
 const TIPE: TipeLahan[] = ['rumah', 'kos', 'apartemen', 'pribadi'];
 const POLA: Record<TipeLahan, PolaLahan[]> = { rumah: ['grid', 'cluster'], kos: ['keliling', 'koridor', 'grid'], apartemen: ['keliling', 'wrap', 'tower'], pribadi: ['depan', 'tengah'] };
 const JENIS_ZONA: JenisZona[] = ['bangunan', 'parkir', 'taman', 'larangan', 'kolam'];
@@ -60,10 +74,12 @@ export type BerkasProyek = {
 /** Desain yang dibaca dari berkas: sama dengan snapshot proyek, `geom` pasti ada. */
 export type DesainImpor = Omit<SnapLahan, 'geom'> & { geom: Polygon };
 
+/** Hasil `bacaBerkas`: berhasil (desain + peringatan pembersihan + asal berkas) atau gagal dengan kalimat galat. */
 export type HasilBaca = { ok: true; desain: DesainImpor; peringatan: string[]; sumber: 'proyek' | 'geojson' } | { ok: false; galat: string };
 
 type Cincin = number[][];
 
+// Penjaga tipe kecil: angka hingga (bukan NaN/Infinity), objek biasa (bukan larik), dan titik di dalam kotak Jabodetabek.
 const angka = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const objek = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const dalamBatas = (lng: number, lat: number) => lng >= BATAS.barat && lng <= BATAS.timur && lat >= BATAS.selatan && lat <= BATAS.utara;
@@ -80,11 +96,13 @@ export function periksaPoligon(g: unknown, maksLuas?: number): { ok: true; polig
         if (!Array.isArray(p) || p.length < 2 || !angka(p[0]) || !angka(p[1])) return { ok: false, galat: 'koordinat lahan tidak valid' };
         titik.push([p[0], p[1]]);
     }
+    // Titik penutup (sama dengan titik pertama) dibuang dulu supaya hitungan titik sudut tepat, lalu ditambahkan lagi di akhir.
     const sama = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1];
     if (titik.length > 1 && sama(titik[0], titik[titik.length - 1])) titik.pop();
     if (titik.length < 3) return { ok: false, galat: 'lahan butuh minimal 3 titik sudut' };
     if (titik.length > TITIK_MAKS) return { ok: false, galat: `lahan terlalu rumit (maksimal ${TITIK_MAKS} titik sudut)` };
     if (titik.some(([lng, lat]) => !dalamBatas(lng, lat))) return { ok: false, galat: 'lahan berada di luar Jabodetabek' };
+    // [RUMUS] Luas (m², proyeksi ekuirektangular + Shoelace) dari batasLahan.ts; < 1 m² dianggap poligon kempis.
     const luas = luasM2(titik.map(([lng, lat]) => ({ lat, lng })));
     if (luas < 1) return { ok: false, galat: 'luas lahan nol' };
     if (maksLuas !== undefined && luas > maksLuas) return { ok: false, galat: `luas lahan melebihi batas ${Math.round(maksLuas / 10000)} hektare` };
@@ -114,6 +132,7 @@ export function bungkusProyek(s: SnapLahan, hasil: LahanResponse | null, waktu: 
     };
 }
 
+/** Asumsi hitung dari berkas: hanya kunci di KUNCI_ASUMSI bernilai angka; `lantai` boleh null (= otomatis). */
 function bacaAsumsi(a: unknown): AsumsiLahan {
     const keluar: Record<string, number | null> = {};
     if (!objek(a)) return keluar;
@@ -125,6 +144,10 @@ function bacaAsumsi(a: unknown): AsumsiLahan {
     return keluar as AsumsiLahan;
 }
 
+/**
+ * Zona dari berkas: maks. ZONA_MAKS, jenis dikenal, poligon sah. `uid` dibuat unik (ditambah '_' bila bentrok),
+ * properti opsional hanya disalin bila bertipe benar. Zona yang dibuang dicatat ke `peringatan` (efek samping).
+ */
 function bacaZona(z: unknown, peringatan: string[]): ZonaLahan[] | null {
     if (!Array.isArray(z)) return null;
     const hasil: ZonaLahan[] = [];
@@ -175,6 +198,7 @@ function bacaZona(z: unknown, peringatan: string[]): ZonaLahan[] | null {
     });
 }
 
+/** Gerbang/pintu dari berkas: maks. AKSES_MAKS, jenis dikenal, titik [lng, lat] di Jabodetabek; lebar/panjang opsional. */
 function bacaAkses(a: unknown, peringatan: string[]): AksesLahanMasuk[] {
     if (!Array.isArray(a)) return [];
     const hasil: AksesLahanMasuk[] = [];
@@ -240,6 +264,7 @@ export function bacaBerkas(teks: string): HasilBaca {
     if (teks.length > UKURAN_MAKS) return { ok: false, galat: 'Berkas terlalu besar untuk berkas Uji Lahan.' };
     let j: unknown;
     try {
+        // BOM UTF-8 (U+FEFF) di awal berkas, mis. dari Notepad Windows, dibuang dulu supaya JSON.parse tidak gagal.
         j = JSON.parse(teks.charCodeAt(0) === 0xfeff ? teks.slice(1) : teks);
     } catch {
         return { ok: false, galat: 'Berkas bukan JSON yang valid.' };
@@ -247,6 +272,7 @@ export function bacaBerkas(teks: string): HasilBaca {
     if (!objek(j)) return { ok: false, galat: 'Isi berkas tidak dikenali.' };
     const peringatan: string[] = [];
 
+    // Jalur 1: berkas proyek NalarRuang. Lahan wajib sah (galat = tolak seluruh berkas); bagian lain dibersihkan dengan peringatan.
     if (j.format === FORMAT) {
         if (!angka(j.versi) || j.versi > VERSI) return { ok: false, galat: 'Berkas dibuat oleh versi NalarRuang yang lebih baru. Perbarui aplikasi lalu coba lagi.' };
         const lahan = periksaPoligon(j.lahan, LUAS_MAKS_M2);
@@ -270,12 +296,13 @@ export function bacaBerkas(teks: string): HasilBaca {
                 targetJumlah: target,
                 kunciUkuran: target !== null && j.kunciUkuran === true,
                 laranganBanjir: j.laranganBanjir === 1 || j.laranganBanjir === 2 || j.laranganBanjir === 3 ? j.laranganBanjir : null,
+                // Posisi lift/tangga hanya bermakna untuk bangunan bertingkat (kos, apartemen).
                 inti: tipe === 'kos' || tipe === 'apartemen' ? bacaInti(j.inti, peringatan) : null,
             },
         };
     }
 
-    // GeoJSON biasa (mis. batas persil dari QGIS): hanya bentuk lahan yang diambil, desain lain bawaan.
+    // Jalur 2: GeoJSON biasa (mis. batas persil dari QGIS): hanya bentuk lahan yang diambil, desain lain bawaan.
     if (typeof j.type === 'string' && ['Polygon', 'MultiPolygon', 'Feature', 'FeatureCollection'].includes(j.type)) {
         const p = poligonPertama(j);
         if (!p) return { ok: false, galat: 'GeoJSON ini tidak berisi poligon lahan.' };
@@ -300,6 +327,7 @@ export function bangunGeoJSON(s: SnapLahan, hasil: LahanResponse | null, waktu: 
     for (const z of hasil?.zona?.features ?? []) fitur.push({ type: 'Feature', properties: { peran: 'zona', ...z.properties }, geometry: z.geometry });
     for (const f of hasil?.geometri_kapasitas?.features ?? []) if (f.geometry) fitur.push({ type: 'Feature', properties: { peran: 'isi', ...(f.properties ?? {}) }, geometry: f.geometry });
     for (const a of hasil?.akses?.features ?? []) fitur.push({ type: 'Feature', properties: { peran: 'akses', ...a.properties }, geometry: a.geometry });
+    // [DATA] Metadata `nalarruang` (anggota asing GeoJSON, diabaikan QGIS) mencatat format, versi, waktu, dan CRS EPSG:4326.
     return { type: 'FeatureCollection', features: fitur, ...({ nalarruang: { format: FORMAT, versi: VERSI, dibuat: waktu.toISOString(), crs: 'EPSG:4326' } } as object) };
 }
 

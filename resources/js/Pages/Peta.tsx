@@ -2,6 +2,25 @@
  * Visual Explorer (UI01–UI05). Tata letak design-system.md bagian 5: search + satu panel di kolom kiri,
  * tombol merek kanan atas, LAYER/PERSONA + panel kanan di kanan bawah; tengah bawah: slider tahun di atas bilah alat
  * (Jelajah / Titik / Area, mode tampilan 2D / Miring / 3D, zoom).
+ *
+ * HALAMAN PETA UTAMA (/peta) — "otak" frontend NalarRuang. Dirender lewat Route::inertia('/peta', 'Peta')
+ * di routes/web.php dan dimuat oleh resources/js/app.tsx. Komponen ini memegang SEMUA state halaman
+ * (persona sesi, layer, pencarian, detail lokasi, rute, Uji Lahan, listing) lalu meneruskannya sebagai props
+ * ke komponen tampilan (Components/) dan ke peta (Map/PetaPilihan). Komponen ini tidak menyentuh Leaflet/MapLibre langsung.
+ *
+ * [ALUR] klik/ketik pengguna -> handler di sini -> lib/api.ts -> controller Laravel -> service -> PostGIS
+ *        -> JSON -> state di sini -> props ke panel kiri/kanan dan ke PetaPilihan.
+ *
+ * Kebutuhan yang dipenuhi di berkas ini (cari tag-nya dengan Ctrl+F):
+ *   [FR-01] basemap via PetaPilihan        [FR-03][FR-04] layer + slider tahun Mesin Waktu
+ *   [FR-05][FR-06][FR-07][FR-15] pencarian, Top 3, fly-to, mode cari
+ *   [FR-08][FR-09] Detail Lokasi + isochrone     [FR-10][FR-11][FR-16] Commute Simulator
+ *   [FR-13][FR-14][FR-19][BR-6] persona sesi     [FR-18] drawer menu     [FR-23] Uji Lahan
+ *   [FR-24] listing rumah     [MODE-PEMULA] mode Newbie/Pro + tips + tur panduan
+ *
+ * Daftar bagian (cari "[BAGIAN]"): Konstanta & helper, State, Onboarding & tips, Persona sesi, Layer,
+ * Pencarian, Detail Lokasi & isochrone, Area gambar & kamera, Commute Simulator, Uji Lahan, Klik peta & panel,
+ * Render.
  */
 import { Head, Link } from '@inertiajs/react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -43,10 +62,15 @@ import type { PerumahanFeatureCollection } from '@/types/perumahan';
 const BBOX_JABODETABEK: [number, number, number, number] = [106.15, -6.85, 107.35, -5.85];
 import { PanelLahan, type JenisLaporan, type JenisUnduhan, type ModeGambar } from '@/Components/PanelLahan';
 
+// ===== [BAGIAN] Konstanta & helper =====
+
+// Pratinjau 3D Uji Lahan (three.js) dimuat malas: baru diunduh saat dibuka, halaman peta tetap ringan.
 const Pratinjau3D = lazy(() => import('@/Components/Pratinjau3D'));
 
+/** Panel kiri yang sedang terbuka; hanya satu sekaligus (null = tidak ada). */
 type PanelKiri = 'top3' | 'lokasi' | 'filter' | 'detail' | 'rute' | 'lahan' | 'listing' | null;
 
+/** [FR-08] Respons GET /api/inspect untuk titik, ditambah poligon isochrone dan metanya (moda, menit). */
 type InspectDenganIsochrone = InspectResponse & {
     isochrone?: FeatureCollection | null;
     isochrone_meta?: {
@@ -56,10 +80,13 @@ type InspectDenganIsochrone = InspectResponse & {
     } | null;
 };
 
+// [FR-03] Layer yang langsung menyala saat halaman dibuka.
 const LAYER_AWAL: LayerKey[] = ['mobilitas'];
 
+// [RUMUS] Batas alat Area: luas maksimal 25 km² (25.000.000 m², sama dengan validasi server) dan 60 titik sudut.
 const LUAS_AREA_MAKS = 25_000_000;
 const SUDUT_MAKS = 60;
+// Kunci sessionStorage untuk preferensi tampilan (bukan persona).
 const KUNCI_KAMERA = 'nr-mode-kamera';
 const KUNCI_GAYA_3D = 'nr-gaya-3d';
 
@@ -72,6 +99,7 @@ function gaya3DTersimpan(): Gaya3D {
     }
 }
 
+/** Mode kamera terakhir di tab ini: 'atas' (2D), 'miring', atau '3d'. Bawaan 2D. */
 function kameraTersimpan(): ModeKamera {
     try {
         const v = sessionStorage.getItem(KUNCI_KAMERA);
@@ -81,37 +109,55 @@ function kameraTersimpan(): ModeKamera {
     }
 }
 
-/** Moda jangkauan bawaan alat Titik: mobil untuk Driver saja, selain itu jalan kaki. */
+/**
+ * Moda jangkauan bawaan alat Titik: mobil untuk Driver saja, selain itu jalan kaki.
+ * [FR-08] Bila Driver dan Commuter dipilih bersama, jalan kaki yang menang.
+ */
 function modeDefaultPersona(p: Persona[]): IsochroneMode {
     return p.includes('driver') && !p.includes('commuter') ? 'auto' : 'pedestrian';
 }
 
+/**
+ * Komponen halaman /peta (Visual Explorer). Tanpa props: semua data diambil lewat lib/api.ts di dalam halaman.
+ * Pola umum: setiap fitur punya state di sini + fungsi handler; komponen anak hanya menampilkan dan memanggil callback.
+ */
 export default function Peta() {
+    // ===== [BAGIAN] State =====
     const { t, bahasa } = useBahasa();
+    // [FR-14][BR-6] Persona aktif: diisi dari sessionStorage/URL di efek "Persona sesi", tidak pernah dari server.
     const [persona, setPersona] = useState<Persona[]>([]);
     // Subpreferensi persona (fase 6): hanya di sesi, dikirim api.ts sebagai sub[].
     const [sub, setSub] = useState<SubPilihan>(() => bacaSubSesi());
     // Mode Newbie/Pro (fase 7): hanya di sesi.
+    // [MODE-PEMULA] null = belum memilih (dipilih di dialog persona).
     const [modePengguna, setModePengguna] = useState<ModePengguna | null>(() => bacaModeSesi());
     const [tips, setTips] = useState<string | null>(null);
+    // [FR-13] true = dialog pilih persona tampil (sesi baru tanpa persona).
     const [dialogPersona, setDialogPersona] = useState(false);
+    // true setelah persona sesi selesai dibaca; mencegah dialog/tur muncul sebelum waktunya.
     const [siap, setSiap] = useState(false);
     const [panduan, setPanduan] = useState<PaketPanduan | null>(null);
     const panduanDicek = useRef(false);
 
+    // Panel yang terbuka: kiri (Top 3/detail/rute/lahan/listing...), kanan (Layer/Persona), drawer menu [FR-18].
     const [panelKiri, setPanelKiri] = useState<PanelKiri>(null);
     const [panelKanan, setPanelKanan] = useState<PanelKananKey>(null);
     const [drawer, setDrawer] = useState<TabMenu | null>(null);
     const [toast, setToast] = useState<{ teks: string; nada: NadaToast; kunci: number } | null>(null);
 
     // Layer
+    // [FR-03] layerAktif = saklar per layer; layerStatus = 'loading'/'error'; layerData = GeoJSON yang sedang tampil.
     const [layerAktif, setLayerAktif] = useState<Partial<Record<LayerKey, boolean>>>({});
     const [layerStatus, setLayerStatus] = useState<Partial<Record<LayerKey, StatusLayer>>>({});
     const [layerData, setLayerData] = useState<Partial<Record<LayerKey, LayerResponse>>>({});
+    // Cache memori: layer yang pernah diunduh tidak diminta ulang ke server saat dinyalakan lagi.
     const cacheLayer = useRef<Partial<Record<LayerKey, LayerResponse>>>({});
+    // [FR-04] Tahun slider Mesin Waktu (proyek dengan tahun target <= tahun ini yang tampil).
     const [tahun, setTahun] = useState(2026);
 
     // Pencarian
+    // [FR-05][FR-06] kueri = isi search bar; hasil = Top 3 dari /api/search; top3Aktif = kartu yang dipilih.
+    // [FR-15] modeCari: 'rekomendasi' (Top 3), 'lokasi' (cari nama tempat), 'rumah' (listing FR-24).
     const [kueri, setKueri] = useState('');
     const [hasil, setHasil] = useState<HasilSearch[] | null>(null);
     const [pesanCari, setPesanCari] = useState<string | undefined>();
@@ -126,6 +172,7 @@ export default function Peta() {
     const [listingAktif, setListingAktif] = useState<number | null>(null);
     const [listingTambah, setListingTambah] = useState(false);
     const [listingBaru, setListingBaru] = useState<TitikPeta | null>(null);
+    /** [FR-24][API] GET /api/perumahan/cari — ambil semua listing se-Jabodetabek sekali; penyaringan teks di PanelListing. */
     const muatListing = () => {
         setMemuatListing(true);
         setGalatListing(null);
@@ -135,6 +182,7 @@ export default function Peta() {
             .catch((e: Error) => setGalatListing(e.message))
             .finally(() => setMemuatListing(false));
     };
+    /** [FR-24] Buka panel listing dengan kata kunci `q`; data diunduh hanya bila belum pernah. */
     const bukaListing = (q: string) => {
         setKueriListing(q);
         setListingTambah(false);
@@ -145,6 +193,9 @@ export default function Peta() {
     const [hasilLokasi, setHasilLokasi] = useState<SaranLokasi[] | null>(null);
 
     // Detail & Isochrone
+    // [FR-08] detail = respons /api/inspect (titik, wilayah, atau area); pin = penanda titik yang diklik.
+    // [FR-07] terbangKe: perintah fly-to ke peta; `kunci` baru (Date.now()) memicu terbang walau tujuannya sama.
+    // batalDetail: AbortController permintaan inspect terakhir (klik baru membatalkan yang lama).
     const [detail, setDetail] = useState<InspectDenganIsochrone | null>(null);
     const [memuatDetail, setMemuatDetail] = useState(false);
     const [galatDetail, setGalatDetail] = useState<string | null>(null);
@@ -156,6 +207,8 @@ export default function Peta() {
     const batalDetail = useRef<AbortController | null>(null);
 
     // Rute
+    // [FR-10][FR-11] ruteA/ruteB = pin asal/tujuan; menunggu = pin mana yang akan diisi klik peta berikutnya.
+    // rute = hasil mobil (juga memuat rute transit `publik`), ruteMotor = hasil motor. Harga BBM Rp/liter, konsumsi km/liter.
     const [ruteA, setRuteA] = useState<TitikRute>(null);
     const [ruteB, setRuteB] = useState<TitikRute>(null);
     const [menunggu, setMenunggu] = useState<'a' | 'b' | null>(null);
@@ -172,6 +225,7 @@ export default function Peta() {
 
     // Mobil dan motor di-fetch paralel agar 3 kotak moda (Mobil/Motor/Transit) tampil sekaligus;
     // ganti konsumsi BBM bawaan saat beralih moda supaya estimasi liter langsung masuk akal.
+    // [RUMUS] Konsumsi bawaan: motor 40 km/liter, mobil 12 km/liter (bisa diubah pengguna di panel).
     const ubahModa = (m: Moda) => {
         setModa(m);
         setKonsumsiBbm(m === 'motor' ? 40 : 12);
@@ -183,10 +237,13 @@ export default function Peta() {
     const [memuatArea, setMemuatArea] = useState(false);
     const areaTerakhir = useRef<TitikPeta[] | null>(null);
     const [modeKamera, setModeKamera] = useState<ModeKamera>(kameraTersimpan);
+    // [CADANGAN] Mesin peta yang benar-benar aktif (dilaporkan PetaPilihan lewat onMesin): 'maplibre' atau 'leaflet'.
+    // Tombol 2D/Miring/3D hanya tersedia di MapLibre.
     const [mesin, setMesin] = useState<MesinPeta>('leaflet');
     const [perintahZoom, setPerintahZoom] = useState<{ arah: 1 | -1; kunci: number } | null>(null);
 
     // Uji Lahan (FR-23)
+    // [FR-23] alatLahan = perintah ke peta untuk mulai menggambar (mode Kotak/Poligon); selesaiLahan = sinyal tutup poligon.
     const [alatLahan, setAlatLahan] = useState<{ mode: ModeGambar; kunci: number } | null>(null);
     const [selesaiLahan, setSelesaiLahan] = useState(0);
     // Desain lahan (lahan, tipe, asumsi, pola, zona, akses) hidup di satu proyek dengan riwayat undo/redo (lib/proyekLahan.ts).
@@ -219,6 +276,8 @@ export default function Peta() {
     const [isiSembunyi, setIsiSembunyi] = useState<string[]>([]);
     /** Zona yang tampil di panel layer: zona pengguna, atau zona bawaan pola dari server bila belum ada. */
     const daftarZona = useMemo(() => zonaLahan ?? dariServer(hasilLahan?.zona), [zonaLahan, hasilLahan?.zona]);
+    // Luas tiap zona (m²) dari hasil server, dipetakan ke uid zona di panel. Zona pengguna dicocokkan lewat indeks
+    // urutan (properties.id = indeks); zona bawaan server memakai uid "srv-<id>".
     const luasZona = useMemo(() => {
         const m = new Map<string, number>();
         const fitur = hasilLahan?.zona?.features ?? [];
@@ -236,12 +295,14 @@ export default function Peta() {
             const j = String((f.properties as { jenis?: unknown } | null)?.jenis ?? '');
             if (j) hitung.set(j, (hitung.get(j) ?? 0) + 1);
         }
+        // Urutan tampil tetap; jenis yang tidak dikenal (indexOf -1 -> 99) diletakkan paling akhir.
         const urutan = ['unit', 'kavling', 'jalan', 'koridor', 'taman', 'parkir', 'slot', 'lobi', 'jalur', 'inti', 'void', 'tapak', 'akses'];
         return [...hitung.keys()].sort((a, b) => (urutan.indexOf(a) + 100) % 100 - (urutan.indexOf(b) + 100) % 100).map((jenis) => ({ jenis, jumlah: hitung.get(jenis) ?? 0 }));
     }, [hasilLahan?.geometri_kapasitas]);
     /** Luas taman dari sisa lahan (zona tambahan dari server, tidak ada di daftar layer), bila opsinya aktif. */
     const sisaTaman = useMemo(() => {
         if (!zonaLahan || !isiSisaLahan) return undefined;
+        // Zona taman sisa ditambahkan server setelah zona pengguna, jadi id-nya = jumlah zona pengguna.
         return hasilLahan?.zona?.features.find((f) => f.properties.id === zonaLahan.length)?.properties.luas_m2;
     }, [zonaLahan, isiSisaLahan, hasilLahan?.zona]);
     const zonaSembunyi = useMemo(() => (zonaLahan ?? []).flatMap((z, i) => (z.sembunyi ? [i] : [])), [zonaLahan]);
@@ -260,6 +321,7 @@ export default function Peta() {
     const bisaGaya3D = hasilLahan?.tipe === 'kos' || hasilLahan?.tipe === 'apartemen';
     // Hasil Uji Lahan 3D langsung di peta (MapLibre). Kamera sebelumnya diingat supaya kembali ke 2D memulihkannya.
     const [lahan3DPeta, setLahan3DPeta] = useState(false);
+    // [CADANGAN] Dicek sekali: 3D di peta hanya bila MapLibre boleh dipakai (WebGL ada, tidak dipaksa Leaflet).
     const [bisa3DPeta] = useState(mapLibreBolehDipakai);
     const kameraSebelum3D = useRef<ModeKamera | null>(null);
     const [layarPenuh, setLayarPenuh] = useState(false);
@@ -279,7 +341,13 @@ export default function Peta() {
     const lahanAntre = useRef<LahanRequest | null>(null);
 
     // Sub-fitur yang disembunyikan
+    // [FR-02][FR-20] subMati = simbol legenda yang dimatikan pengguna di panel Layer.
     const [subMati, setSubMati] = useState<Simbol[]>([]);
+    /**
+     * [FR-02] Data layer yang benar-benar dikirim ke peta: fitur yang cocok dengan predikat SUBFITUR yang dimatikan dibuang.
+     * Saat Commute Simulator moda Transit menampilkan rute umum, jaringan transit/tol/ganjil-genap disembunyikan
+     * agar garis rute terbaca. Bila tidak ada yang disaring, objek asli dikembalikan (tanpa salinan).
+     */
     const layerTampil = useMemo(() => {
         const saring = subMati.map((s) => SUBFITUR[s]).filter((f): f is NonNullable<typeof f> => !!f);
         if (panelKiri === 'rute' && moda === 'transit' && rute?.publik) {
@@ -294,7 +362,9 @@ export default function Peta() {
         return hasil;
     }, [layerData, subMati, panelKiri, moda, rute]);
 
+    // ===== [BAGIAN] Onboarding & tips [MODE-PEMULA] =====
     // Onboarding
+    // Tur panduan dibuka sekali setelah persona siap dan dialog persona tertutup. `?panduan` di URL memaksa tur.
     useEffect(() => {
         if (!siap || dialogPersona || panduanDicek.current) return;
         panduanDicek.current = true;
@@ -307,6 +377,7 @@ export default function Peta() {
         else if (modePengguna !== 'pro' && !sudahLihatPanduan()) setPanduan('lengkap');
     }, [siap, dialogPersona]);
 
+    /** Tampilkan toast (notifikasi singkat). Hilang otomatis setelah 4 detik (efek di bawah). */
     const kabar = useCallback((teks: string, nada: NadaToast = 'info') => setToast({ teks, nada, kunci: Date.now() }), []);
     useEffect(() => {
         if (!toast) return;
@@ -322,13 +393,17 @@ export default function Peta() {
         tandaiTips(kunci);
         setTips(kunci);
     }, [panelKiri, panelKanan, modePengguna, panduan, dialogPersona]);
+    // Kartu tips hilang sendiri setelah 12 detik.
     useEffect(() => {
         if (!tips) return;
         const w = setTimeout(() => setTips(null), 12000);
         return () => clearTimeout(w);
     }, [tips]);
 
+    // ===== [BAGIAN] Persona sesi [FR-13][FR-14][FR-19][BR-6] =====
     // Persona sesi
+    // Sekali saat halaman dibuka: persona diambil dari `?persona=commuter,zen` (pintasan demo) atau sessionStorage.
+    // Belum ada -> dialog pilih persona [FR-13]. Layer awal juga dinyalakan di sini.
     useEffect(() => {
         const dariUrl = new URLSearchParams(window.location.search).get('persona')?.split(',').filter((x): x is Persona => x in PERSONA);
         if (dariUrl?.length) simpanPersonaSesi(dariUrl);
@@ -343,12 +418,14 @@ export default function Peta() {
         LAYER_AWAL.forEach((k) => nyalakanLayer(k));
     }, []);
 
+    /** [FR-14][FR-19][BR-6] Ganti persona: state + sessionStorage (tidak dikirim ke server untuk disimpan). */
     const ubahPersonaSesi = (p: Persona[]) => {
         setPersona(p);
         setIsoMode(modeDefaultPersona(p));
         if (!simpanPersonaSesi(p)) kabar(t('Gagal menyimpan preferensi. Coba pilih lagi.', 'Could not save your preferences. Please choose again.'), 'danger');
     };
 
+    /** [FR-19] Centang/lepas satu persona dari panel profil; minimal satu persona harus tetap aktif. */
     const balikPersona = (p: Persona) => {
         if (persona.includes(p) && persona.length === 1) {
             kabar(t('Pilih minimal satu persona dulu, ya.', 'Please choose at least one persona first.'), 'warning');
@@ -359,12 +436,15 @@ export default function Peta() {
         kabar(t('Preferensi persona tersimpan untuk sesi ini.', 'Persona preferences saved for this session.'), 'success');
     };
 
+    /** [SUBPREF][BR-6] Ubah subpreferensi satu persona; disimpan di sessionStorage, dibaca api.ts saat memanggil API. */
     const ubahSub = (p: Persona, k: string[]) => {
         const baru = { ...sub, [p]: k };
         simpanSubSesi(baru);
         setSub(baru);
     };
 
+    // [FR-09][FR-19] Persona/subpreferensi berubah saat Detail Lokasi terbuka -> skor bintang dihitung ulang
+    // untuk objek yang sama (titik, area, atau wilayah) tanpa terbang ulang.
     useEffect(() => {
         if (!detail) return;
         if (detail.jenis_geometri === 'titik') muatTitik({ lat: detail.lat, lng: detail.lng }, false, isoMode, isoMinutes);
@@ -372,7 +452,12 @@ export default function Peta() {
         else muatWilayah(detail.wilayah_id, false);
     }, [persona, sub]);
 
+    // ===== [BAGIAN] Layer [FR-03] =====
     // Layer
+    /**
+     * [FR-03][ALUR] Nyalakan satu layer: pakai cache bila ada, kalau tidak [API] GET /api/layers/{k}.
+     * Gagal -> status 'error' (panel Layer menampilkan tombol Coba lagi).
+     */
     async function nyalakanLayer(k: LayerKey) {
         setLayerAktif((a) => ({ ...a, [k]: true }));
         if (cacheLayer.current[k]) {
@@ -390,6 +475,7 @@ export default function Peta() {
         }
     }
 
+    /** [FR-03] Saklar layer: mati -> datanya dikeluarkan dari peta (cache tetap disimpan); hidup -> nyalakanLayer. */
     const toggleLayer = (k: LayerKey) => {
         if (layerAktif[k]) {
             setLayerAktif((a) => ({ ...a, [k]: false }));
@@ -404,7 +490,12 @@ export default function Peta() {
     };
 
 
+    // ===== [BAGIAN] Pencarian [FR-05][FR-06][FR-07][FR-15] =====
     // Pencarian
+    /**
+     * [FR-05][FR-06][ALUR] Cari Top 3 kawasan: [API] GET /api/search dengan teks bebas `q` atau filter `kota[]`,
+     * plus persona sesi. Hasil ditampilkan di PanelTop3 dan peta [FR-07] terbang membingkai ketiga kawasan.
+     */
     const jalankanCari = async (q: { q?: string; kota?: string[]; persona: Persona[] }) => {
         setDetail(null);
         setPin(null);
@@ -419,6 +510,7 @@ export default function Peta() {
             setHasil(r.hasil);
             setPesanCari(r.message);
             if (r.hasil.length) {
+                // [FR-07] Satukan geometri Top 3 jadi GeometryCollection agar peta bisa fit-bounds ke semuanya.
                 const semua = { type: 'GeometryCollection', geometries: r.hasil.map((h) => h.geometri) } as Geometry;
                 setTerbangKe({ geometri: semua, kunci: Date.now() });
             }
@@ -431,6 +523,7 @@ export default function Peta() {
     };
 
     // Pencarian lokasi saja (T-060): hanya mencari tempat/daerah yang diketik, tanpa penilaian persona.
+    // [FR-15][API] GET /api/lokasi. Minimal 3 huruf; bila hanya satu hasil, langsung dibuka sebagai titik.
     const jalankanLokasi = async (q: string) => {
         setDetail(null);
         setPin(null);
@@ -459,11 +552,13 @@ export default function Peta() {
         }
     };
 
+    /** Saran lokasi dipilih -> buka Detail Lokasi titik itu dan terbang ke sana [FR-07]. */
     const pilihLokasi = (s: SaranLokasi) => {
         setHasilLokasi(null);
         muatTitik({ lat: s.lat, lng: s.lng }, true);
     };
 
+    /** [FR-15] Ganti mode search bar (rekomendasi/lokasi/rumah); panel hasil mode sebelumnya ditutup. */
     const ubahModeCari = (m: ModeCari) => {
         if (m === modeCari) return;
         setModeCari(m);
@@ -481,6 +576,7 @@ export default function Peta() {
         }
     };
 
+    /** [FR-06][FR-07] Kartu/poligon Top 3 ke-i dipilih: sorot, terbang ke kawasannya, buka detail wilayahnya. */
     const pilihTop3 = (i: number) => {
         const r = hasil?.[i];
         if (!r) return;
@@ -489,7 +585,13 @@ export default function Peta() {
         muatWilayah(r.wilayah_id);
     };
 
+    // ===== [BAGIAN] Detail Lokasi & isochrone [FR-08][FR-09] =====
     // Detail lokasi berbasis Travel-Time Isochrone (T-056)
+    /**
+     * [FR-08][FR-09][ALUR] Buka Detail Lokasi untuk satu titik: [API] GET /api/inspect?lat&lng&persona[]&mode&minutes.
+     * Server menghitung skor bintang per persona + poligon isochrone (jangkauan `minutesParam` menit dengan moda `modeParam`).
+     * `terbang` = peta ikut terbang ke titik [FR-07]. Permintaan sebelumnya dibatalkan (AbortController) agar tidak balapan.
+     */
     async function muatTitik(
         lokasi: TitikPeta,
         terbang = false,
@@ -516,6 +618,7 @@ export default function Peta() {
         try {
             setDetail(await api.titik(lokasi.lat, lokasi.lng, persona, ctrl.signal, { mode: modeParam, minutes: minutesParam }));
         } catch (e) {
+            // AbortError = sengaja dibatalkan oleh klik yang lebih baru, jadi bukan galat untuk pengguna.
             if ((e as Error).name !== 'AbortError') {
                 setGalatDetail(t('Layer ini belum punya data untuk lokasi yang kamu pilih.', 'This layer has no data for the location you picked yet.'));
             }
@@ -536,6 +639,10 @@ export default function Peta() {
         if (titikTerbuka) muatTitik(titikTerbuka, false, isoMode, menitBaru);
     };
 
+    /**
+     * [FR-08][FR-09] Detail Lokasi satu kelurahan: [API] GET /api/inspect?wilayah_id=. Poligon wilayahnya disorot di peta.
+     * `tampilkanPanel=false` dipakai saat hanya menghitung ulang skor (persona berubah) tanpa mereset panel.
+     */
     async function muatWilayah(id: number | null, tampilkanPanel = true) {
         if (!id) return;
         batalDetail.current?.abort();
@@ -563,7 +670,11 @@ export default function Peta() {
         }
     }
 
-    /** Nilai area yang digambar lewat GET /api/inspect?area=... */
+    // ===== [BAGIAN] Area gambar & kamera =====
+    /**
+     * Nilai area yang digambar lewat GET /api/inspect?area=...
+     * [API][FR-08] Server memvalidasi luas/bentuk; pesan galatnya diterjemahkan lewat teksServer() lalu jadi toast.
+     */
     async function muatArea(sudut: TitikPeta[]) {
         batalDetail.current?.abort();
         const ctrl = new AbortController();
@@ -589,8 +700,10 @@ export default function Peta() {
         }
     }
 
+    // [RUMUS] Luas poligon yang sedang digambar (m², dihitung di klien oleh Map/isiPeta.luasPoligonM2), minimal 3 titik.
     const luasGambar = useMemo(() => (sudutArea.length >= 3 ? luasPoligonM2(sudutArea) : 0), [sudutArea]);
 
+    /** Tombol Selesai alat Area: cek cepat di klien (>= 3 titik, <= 25 km²) sebelum dikirim ke server. */
     const selesaiArea = () => {
         if (sudutArea.length < 3) {
             kabar(t('Area butuh minimal 3 titik sudut.', 'An area needs at least 3 corner points.'), 'warning');
@@ -608,6 +721,7 @@ export default function Peta() {
         if (a !== 'area') setSudutArea([]);
     };
 
+    /** Tombol 2D / Miring / 3D (MapLibre); pilihan diingat di sessionStorage. */
     const gantiKamera = (m: ModeKamera) => {
         setModeKamera(m);
         try {
@@ -617,9 +731,16 @@ export default function Peta() {
         }
     };
 
+    // ===== [BAGIAN] Commute Simulator [FR-10][FR-11][FR-16] =====
     // Rute
+    // Label cadangan titik rute bila nama tempat tidak didapat: koordinat 4 desimal (~11 m).
     const labelTitik = (t: TitikPeta) => `${t.lat.toFixed(4)}, ${t.lng.toFixed(4)}`;
 
+    /**
+     * [FR-10] Taruh pin A/B. Nama tempatnya diambil lewat [API] GET /api/inspect (nama + kecamatan);
+     * [CADANGAN] bila permintaan gagal, label memakai koordinat (labelTitik). Bila titik di luar Jabodetabek
+     * (wilayah diawali "Di luar"), hanya nama titik yang dipakai tanpa kecamatan.
+     */
     const setelTitikRute = async (t: TitikPeta, kunci: 'a' | 'b') => {
         const info = await api.titik(t.lat, t.lng, persona).catch(() => null);
         const label = info ? `${info.nama}${info.wilayah && !info.wilayah.startsWith('Di luar') ? ', ' + info.wilayah.replace(/^Kec\. /, '') : ''}` : labelTitik(t);
@@ -629,6 +750,8 @@ export default function Peta() {
         return titik;
     };
 
+    // [FR-11][ALUR] Begitu A dan B terisi (atau opsi tol/BBM/ganjil-genap berubah): [API] GET /api/commute dua kali paralel.
+    // Server mengembalikan `pribadi` (alternatif rute kendaraan) dan `publik` (rute transit umum).
     useEffect(() => {
         if (!ruteA || !ruteB) return;
         const ctrl = new AbortController();
@@ -647,6 +770,8 @@ export default function Peta() {
                 setRuteMotor(rMotor);
                 setAltIndex({ mobil: 0, motor: 0, transit: 0 });
                 const publikTersedia = rMobil.publik ?? rMotor.publik;
+                // [CADANGAN] Pertahankan moda pilihan pengguna bila hasilnya ada; kalau tidak, pindah ke moda yang tersedia
+                // (mobil -> motor -> transit).
                 setModa((m) => {
                     if (m === 'transit' && publikTersedia) return 'transit';
                     if (m === 'motor' && rMotor.pribadi) return 'motor';
@@ -659,6 +784,7 @@ export default function Peta() {
             .catch((e) => e.name !== 'AbortError' && kabar(t('Estimasi tidak tersedia. Coba lagi sebentar.', 'Estimate unavailable. Please try again shortly.'), 'danger'))
             .finally(() => setMemuatRute(false));
 
+        // Titik/opsi berubah sebelum respons datang: batalkan permintaan lama.
         return () => ctrl.abort();
     }, [ruteA?.lat, ruteA?.lng, ruteB?.lat, ruteB?.lng, lewatTol, hargaBbm, hindariGg]);
 
@@ -670,6 +796,10 @@ export default function Peta() {
         setMenunggu('a');
     };
 
+    /**
+     * [FR-16] Ikon mobil di search bar: buka/tutup Commute Simulator. Menutup = semua pin dan hasil rute dibuang;
+     * membuka = panel Uji Lahan ditutup dan klik peta berikutnya menaruh pin A (lalu B).
+     */
     const toggleCommute = () => {
         if (panelKiri === 'rute') {
             setPanelKiri(null);
@@ -688,9 +818,17 @@ export default function Peta() {
         }
     };
 
+    // ===== [BAGIAN] Uji Lahan [FR-23] =====
     // Uji Lahan: hitung ulang setiap lahan, tipe, asumsi, atau persona berubah.
+    /**
+     * [FR-23][API] POST /api/lahan dengan antrean satu-slot: hanya SATU permintaan berjalan; permintaan yang datang
+     * selama itu menimpa slot antrean (yang lama dibuang), lalu dikirim begitu yang berjalan selesai.
+     * Hasilnya: saat pengguna menarik sudut lahan, server tidak dibanjiri, tetapi hasil akhir selalu sesuai bentuk terakhir.
+     * Disimpan di ref supaya setTimeout/efek selalu memanggil versi terbaru fungsi ini.
+     */
     const kirimLahan = useRef<(badan: LahanRequest) => void>(() => {});
     kirimLahan.current = (badan: LahanRequest) => {
+        // Sedang ada permintaan berjalan: simpan yang terbaru saja di antrean.
         if (lahanJalan.current) {
             lahanAntre.current = badan;
             return;
@@ -709,6 +847,7 @@ export default function Peta() {
                 setGalatLahan((e as Error).message || t('Lahan belum bisa dihitung. Coba lagi sebentar.', 'The site could not be calculated. Please try again shortly.'));
             })
             .finally(() => {
+                // Lepas slot "berjalan", lalu kirim isi antrean (bila ada). Bila dibatalkan, batalLahan sudah mengosongkan semuanya.
                 if (lahanJalan.current === ctrl) lahanJalan.current = null;
                 if (ctrl.signal.aborted) return;
                 const berikut = lahanAntre.current;
@@ -718,6 +857,7 @@ export default function Peta() {
             });
     };
 
+    /** Batalkan permintaan Uji Lahan yang berjalan dan kosongkan antrean. */
     const batalLahan = () => {
         lahanJalan.current?.abort();
         lahanJalan.current = null;
@@ -731,6 +871,8 @@ export default function Peta() {
             return;
         }
         // Lahan yang digambar/ditarik langsung dikirim (antrean membatasi lajunya); slider dan ketikan diberi jeda 350 ms.
+        // Badan permintaan: hanya field opsional yang terisi yang ikut (spread kondisional), sesuai kontrak POST /api/lahan.
+        // isi_sisa hanya untuk tipe selain rumah/pribadi; inti (lift/tangga) hanya untuk kos/apartemen.
         const badan: LahanRequest = {
             geometri: geomLahan,
             tipe: tipeLahan,
@@ -749,8 +891,10 @@ export default function Peta() {
         return () => clearTimeout(jeda);
     }, [panelKiri, geomLahan, tipeLahan, asumsiLahan, persona, polaLahan, zonaLahan, aksesLahan, isiSisaLahan, targetLahan, kunciUkuranLahan, laranganBanjirLahan, intiLahan]);
 
+    // Halaman ditinggalkan: batalkan permintaan Uji Lahan yang tersisa.
     useEffect(() => batalLahan, []);
 
+    /** Keluar dari tampilan 3D hasil Uji Lahan di peta dan pulihkan mode kamera sebelumnya. */
     const keluar3DPeta = () => {
         setLahan3DPeta(false);
         if (kameraSebelum3D.current) {
@@ -758,6 +902,7 @@ export default function Peta() {
             kameraSebelum3D.current = null;
         }
     };
+    /** [FR-23] Lihat hasil Uji Lahan sebagai bangunan 3D (fill-extrusion MapLibre); kamera dimiringkan. */
     const masuk3DPeta = () => {
         if (!hasilLahan || !geomLahan) return;
         kameraSebelum3D.current = modeKamera;
@@ -782,6 +927,7 @@ export default function Peta() {
         setTampil3D(false);
     };
 
+    /** [FR-23] Mulai gambar lahan baru dengan mode Kotak atau Poligon. */
     const mulaiLahan = (mode: ModeGambar) => {
         batalLahan();
         keluar3DPeta();
@@ -814,8 +960,10 @@ export default function Peta() {
             kabar(t('Kembali ke 2D dulu untuk menambah zona.', 'Go back to 2D first to add a zone.'), 'warning');
             return;
         }
+        // [RUMUS] Luas lahan dari server bila ada; kalau belum, dihitung di klien dari cincin luar poligon (GeoJSON [lng, lat]).
         const luasLahan = hasilLahan?.luas_m2 ?? luasM2(geomLahan.coordinates[0].map(([lng, lat]) => ({ lat, lng })));
         const parkir = hasilLahan?.kapasitas?.parkir;
+        // [RUMUS] Luas zona yang dibutuhkan (lib/penempatan.ts): kekurangan KDH untuk taman, slot parkir yang belum muat, dsb.
         const kebutuhan = kebutuhanLuas(jenis, {
             luasLahanM2: luasLahan,
             kdhTerpakai: hasilLahan?.ringkasan?.kdh_terpakai,
@@ -871,7 +1019,10 @@ export default function Peta() {
         }
     };
 
-    /** Pulihkan satu desain utuh (dari berkas atau skema): lokasi dan bentuk lahan sama persis, hasil dihitung ulang server. */
+    /**
+     * Pulihkan satu desain utuh (dari berkas atau skema): lokasi dan bentuk lahan sama persis, hasil dihitung ulang server.
+     * Dipakai oleh bukaSkema, imporLahan, dan toggleLahan (memulihkan desain terakhir).
+     */
     const terapkanDesain = (desain: DesainImpor, mode: ModeGambar = 'poligon') => {
         batalLahan();
         keluar3DPeta();
@@ -889,6 +1040,7 @@ export default function Peta() {
         setTerbangKe({ geometri: desain.geom, kunci: Date.now(), paskan: true });
     };
 
+    /** [FR-23] Simpan desain saat ini sebagai "Skema N" (hanya di sesi) untuk dibandingkan. */
     const simpanSkema = () => {
         const baru = buatSkema(proyekLahan.snap, hasilLahan, namaBerikut(skema, t('Skema', 'Scheme')), buatUid(), Date.now());
         if (!baru) return;
@@ -911,6 +1063,8 @@ export default function Peta() {
             kabar(t('Laporan CSV tersimpan.', 'CSV report saved.'), 'success');
             return;
         }
+        // PDF: HTML laporan dimuat ke iframe tak terlihat (ukuran A4), lalu dialog cetak peramban dibuka;
+        // pengguna memilih "Simpan sebagai PDF". iframe dibuang setelah 60 detik.
         const bingkai = document.createElement('iframe');
         bingkai.setAttribute('aria-hidden', 'true');
         bingkai.title = judulLaporan(bahan);
@@ -930,6 +1084,7 @@ export default function Peta() {
 
     /** Buka berkas desain: lokasi dan bentuk lahan dipulihkan sama persis, hasil dihitung ulang server. Menggantikan desain yang sedang dibuka. */
     const imporLahan = async (berkas: File) => {
+        // Batas 2 MB: berkas desain normal jauh lebih kecil; lebih besar kemungkinan bukan berkas Uji Lahan.
         if (berkas.size > 2_000_000) {
             kabar(t('Berkas terlalu besar untuk berkas Uji Lahan.', 'That file is too large to be a Site Test file.'), 'warning');
             return;
@@ -998,6 +1153,10 @@ export default function Peta() {
         return () => window.removeEventListener('keydown', tekan);
     }, [panelKiri]);
 
+    /**
+     * [FR-23] Buka/tutup panel Uji Lahan. Saat dibuka, urutan pemulihan: desain di memori -> desain di sessionStorage
+     * -> gambar kotak baru. Commute Simulator dan Detail Lokasi ditutup karena klik peta dipakai alat gambar.
+     */
     const toggleLahan = () => {
         if (panelKiri === 'lahan') {
             setPanelKiri(null);
@@ -1041,7 +1200,13 @@ export default function Peta() {
         }
     };
 
+    // ===== [BAGIAN] Klik peta & panel =====
     // Klik peta
+    /**
+     * [ALUR] Satu pintu untuk semua klik peta (dipanggil PetaPilihan lewat onKlikPeta). Prioritas:
+     * Uji Lahan (diabaikan) -> pasang listing [FR-24] -> pin rute A/B [FR-10] -> alat Jelajah (diabaikan)
+     * -> alat Area (tambah titik sudut) -> alat Titik: buka Detail Lokasi + isochrone [FR-08].
+     */
     const klikPeta = (titik: TitikPeta) => {
         // Saat Uji Lahan aktif, klik peta dipakai alat gambar (Map/GambarLahan.ts).
         if (panelKiri === 'lahan') return;
@@ -1075,6 +1240,7 @@ export default function Peta() {
         muatTitik(titik);
     };
 
+    /** Tutup panel kiri apa pun dan bersihkan sisa tampilannya di peta (pin, sorotan wilayah, rute, listing). */
     const tutupPanelKiri = () => {
         areaTerakhir.current = null;
         setListingTambah(false);
@@ -1137,6 +1303,7 @@ export default function Peta() {
     useEffect(() => {
         if (panelKiri !== 'lahan' && lahan3DPeta) keluar3DPeta();
     }, [panelKiri]);
+    // [FR-23] GeoJSON bangunan 3D (tinggi per fitur) untuk fill-extrusion MapLibre; null bila 3D di peta tidak aktif.
     const ekstrusiLahan = useMemo(
         () => (panelKiri === 'lahan' && lahan3DPeta && hasilLahan && geomLahan ? bangunEkstrusi(hasilLahan, geomLahan, gaya3D) : null),
         [panelKiri, lahan3DPeta, hasilLahan, geomLahan, gaya3D],
@@ -1154,23 +1321,33 @@ export default function Peta() {
         aksi.catch(() => kabar(t('Layar penuh tidak bisa dibuka di peramban ini.', 'Full screen is not available in this browser.'), 'warning'));
     };
 
+    // ===== [BAGIAN] Render =====
+    // Nilai turunan untuk render.
     const labelPersona = persona.map((p) => PERSONA[p].label).join(' & ') || 'Commuter';
+    // [FR-04] Slider tahun hanya muncul saat layer Mesin Waktu menyala.
     const mesinWaktuAktif = !!layerAktif.mesin_waktu;
+    // [FR-04] Jumlah proyek yang tampil di tahun terpilih (tanpa tahun = selalu tampil); 0 -> slider memberi tanda "kosong".
     const proyekDiTahun = (layerData.mesin_waktu?.features ?? []).filter((f) => !f.properties?.tahun || f.properties.tahun <= tahun).length;
     const modeRute = panelKiri === 'rute';
     const gambarArea = !modeRute && alat === 'area';
     const pinTampil = panelKiri === 'detail' ? pin : null;
 
+    // Susunan layar: (1) pratinjau 3D Uji Lahan, (2) peta PetaPilihan [FR-01] yang memilih MapLibre atau
+    // [CADANGAN] Leaflet, (3) kolom kiri: tombol Beranda + SearchBar + satu panel kiri, (4) tombol Layer/Persona + merek,
+    // (5) panel kanan Layer [FR-03][FR-20] / Profil Persona [FR-19], (6) slider tahun [FR-04], (7) bilah alat,
+    // (8) toast, (9) drawer menu [FR-18], (10) dialog persona [FR-13], (11) tips & tur panduan [MODE-PEMULA].
     return (
         <>
             <Head title={t('Peta', 'Map')} />
             <main className="nr-app" data-mode={modeRute ? 'rute' : undefined} data-alat={modeRute || panelKiri === 'lahan' ? undefined : alat}>
+                {/* (1) [FR-23] Pratinjau 3D Uji Lahan (three.js, dimuat malas lewat lazy + Suspense). */}
                 {panelKiri === 'lahan' && tampil3D && hasilLahan && (
                     // three.js baru diunduh saat pratinjau 3D dibuka, jadi halaman peta tidak bertambah berat.
                     <Suspense fallback={<div className="nr-3d nr-3d--muat">{t('Menyiapkan tampilan 3D…', 'Preparing 3D view…')}</div>}>
                         <Pratinjau3D data={hasilLahan} lahan={geomLahan} gaya={gaya3D} onGaya={bisaGaya3D ? setGaya3D : null} onTutup={() => setTampil3D(false)} />
                     </Suspense>
                 )}
+                {/* (2) [FR-01] Peta utama. PetaPilihan memilih MapLibre (WebGL) atau [CADANGAN] Leaflet; semua data peta lewat props di bawah. */}
                 <PetaPilihan
                     // Menggambar dan mengedit Uji Lahan (FR-23) hanya ada di Leaflet: selama panelnya terbuka peta memakai Leaflet,
                     // kecuali saat hasilnya dilihat 3D di peta (MapLibre).
@@ -1268,6 +1445,7 @@ export default function Peta() {
                     lebarGerbang={tipeLahan === 'rumah' ? (asumsiLahan.lebar_jalan ?? 8) : tipeLahan === 'kos' || tipeLahan === 'pribadi' ? 3 : 6}
                 />
 
+                {/* (3) Kolom kiri: tombol Beranda + SearchBar [FR-05][FR-15][FR-16], lalu SATU panel kiri sesuai state panelKiri. */}
                 <div className="nr-app__kiri">
                     <div className="nr-app__atas">
                         <Link
@@ -1312,8 +1490,10 @@ export default function Peta() {
 
                     </div>
 
+                    {/* [FR-06][FR-07] Top 3 rekomendasi + persen kecocokan; klik kartu -> pilihTop3 (fly-to + Detail Lokasi). */}
                     {panelKiri === 'top3' && <PanelTop3 personaLabel={labelPersona} hasil={hasil} memuat={mencari} pesan={pesanCari} aktif={top3Aktif} onPilih={pilihTop3} />}
                     {panelKiri === 'lokasi' && <PanelLokasi hasil={hasilLokasi} memuat={mencari} pesan={pesanCari} onPilih={pilihLokasi} />}
+                    {/* [FR-15] Filter checkbox kota & persona untuk pencarian rekomendasi. */}
                     {panelKiri === 'filter' && (
                         <PanelFilter
                             personaSesi={persona}
@@ -1323,6 +1503,8 @@ export default function Peta() {
                             }}
                         />
                     )}
+                    {/* [FR-24] Listing rumah: daftar, pasang (POST /api/perumahan), hapus (DELETE pakai token_kelola).
+                        token_kelola disimpan di localStorage perangkat penjual (pengganti akun), bukan data persona. */}
                     {panelKiri === 'listing' && (
                         <PanelListing
                             fc={listingFc}
@@ -1374,7 +1556,9 @@ export default function Peta() {
                             }}
                         />
                     )}
+                    {/* [FR-08][FR-09][FR-17] Detail Lokasi: skor bintang per persona + ringkasan, dari GET /api/inspect. */}
                     {panelKiri === 'detail' && <DetailLokasi data={memuatDetail ? null : detail} memuat={memuatDetail} galat={galatDetail} sesi={persona} onTutup={tutupPanelKiri} />}
+                    {/* [FR-23] Panel Uji Lahan: tipe, pola, zona, akses, target, skema, unduh/impor, laporan. */}
                     {panelKiri === 'lahan' && alatLahan && (
                         <PanelLahan
                             mode={alatLahan.mode}
@@ -1472,6 +1656,7 @@ export default function Peta() {
                             onTutup={tutupPanelKiri}
                         />
                     )}
+                    {/* [FR-10][FR-11][FR-16] Commute Simulator: pin A/B, estimasi jarak/waktu/biaya dari GET /api/commute. */}
                     {panelKiri === 'rute' && (
                         <SimulatorRute
                             sederhana={modePengguna === 'newbie'}
@@ -1504,12 +1689,13 @@ export default function Peta() {
                     )}
                 </div>
 
-                {/* Tombol Layer/Persona sejajar di kiri tombol NalarRuang (evaluasi 29 Nov 2026). */}
+                {/* (4) Tombol Layer/Persona sejajar di kiri tombol NalarRuang (evaluasi 29 Nov 2026). Tombol merek membuka drawer menu [FR-18]. */}
                 <div className="nr-app__merek">
                     <TombolLayerPersona terbuka={panelKanan} onKlik={(k) => setPanelKanan(panelKanan === k ? null : k)} />
                     <TombolMerek terbuka={!!drawer} onKlik={() => setDrawer('panduan')} />
                 </div>
 
+                {/* (5) Panel kanan: Layer [FR-03][FR-20] (toggle layer + sub-fitur legenda) atau Profil Persona [FR-19][SUBPREF]. */}
                 {panelKanan && (
                     <div className="nr-app__kanan">
                         {panelKanan === 'layer' ? (
@@ -1528,12 +1714,14 @@ export default function Peta() {
                     </div>
                 )}
 
+                {/* (6) [FR-04] Slider tahun Mesin Waktu, hanya saat layer mesin_waktu menyala. */}
                 {mesinWaktuAktif && (
                     <div className="nr-app__slider">
                         <SliderTahun tahun={tahun} onUbah={setTahun} kosong={!!layerData.mesin_waktu && proyekDiTahun === 0} />
                     </div>
                 )}
 
+                {/* (7) Bilah alat: Jelajah/Titik/Area, mode kamera 2D/Miring/3D (hanya MapLibre), zoom, layar penuh, jangkauan isochrone [FR-08]. */}
                 <div className="nr-app__bilah">
                     <BilahAlat
                         alat={alat}
@@ -1562,12 +1750,14 @@ export default function Peta() {
                     </div>
                 )}
 
+                {/* (8) Toast notifikasi singkat dari kabar(); hilang sendiri setelah 4 detik. */}
                 {toast && (
                     <div className="nr-app__toast" key={toast.kunci}>
                         <Toast tone={toast.nada}>{toast.teks}</Toast>
                     </div>
                 )}
 
+                {/* (9) [FR-18][FR-20][FR-21] Drawer menu utama: tab Panduan, Legenda, Tentang, dan pilihan mode Newbie/Pro [MODE-PEMULA]. */}
                 {drawer && (
                     <div className="nr-app__lapisan">
                         <div className="nr-scrim" onClick={() => setDrawer(null)} />
@@ -1591,6 +1781,7 @@ export default function Peta() {
                     </div>
                 )}
 
+                {/* (10) [FR-13][FR-14][BR-6] Dialog persona awal sesi: persona, subpreferensi, dan mode disimpan ke sessionStorage saja. */}
                 {siap && dialogPersona && (
                     <div className="nr-app__lapisan nr-app__lapisan--tengah">
                         <div className="nr-scrim nr-scrim--dialog" />
@@ -1611,6 +1802,7 @@ export default function Peta() {
                     </div>
                 )}
 
+                {/* (11) [MODE-PEMULA] Kartu tips dan tur panduan langkah demi langkah. */}
                 {tips && !panduan && !dialogPersona && <KartuTips kunci={tips} onTutup={() => setTips(null)} />}
 
                 {panduan && (

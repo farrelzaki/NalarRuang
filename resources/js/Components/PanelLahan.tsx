@@ -1,6 +1,28 @@
 /**
  * Panel Uji Lahan (FR-23): gambar lahan → luas, zona, banjir, kecocokan persona, dan estimasi kapasitas
  * rumah tapak / kos / apartemen dengan asumsi yang bisa digeser. Terinspirasi TestFit.
+ *
+ * [FR-23] Panel kiri saat alat Uji Lahan aktif. Dirender oleh Pages/Peta.tsx (`panelKiri === 'lahan'`).
+ * Komponen ini TIDAK memanggil API sendiri: semua state (lahan, zona, asumsi, target, akses, undo/redo)
+ * dipegang Peta.tsx dan diteruskan lewat props.
+ *
+ * [ALUR] Pengguna menggambar lahan di peta / menggeser slider di panel ini
+ *   -> callback props (onAsumsi, onTipe, onPola, onTarget, ...) -> Peta.tsx menyusun LahanRequest
+ *   -> [API] POST /api/lahan (lib/api.ts `api.lahan`) -> LahanController + Services/KapasitasLahan (PostGIS)
+ *   -> LahanResponse kembali sebagai prop `data` -> ditampilkan oleh IsiLahan di bawah.
+ *
+ * Daftar isi:
+ *   - Konstanta UI: TIPE, SLIDER (rentang = KapasitasLahan::RENTANG di server), POLA, ZONA_TAMBAH, TIPE_UNIT
+ *   - angka(), luasTeks()           : format angka/luas sesuai bahasa
+ *   - SkemaLaporan                   : simpan & bandingkan skema, laporan CSV/PDF
+ *   - BerkasLahan                    : unduh (.glb/.json/.geojson/.dxf) dan impor berkas desain
+ *   - PanelLahan (ekspor)            : kerangka panel (alat gambar, tab tipe, pola, layer, akses)
+ *   - IsiLahan                       : kartu hasil kapasitas, slider asumsi, data lahan, skor persona
+ *   - Ringkasan                      : bar kepatuhan KDB/KLB/KDH/parkir vs batas RDTR
+ *   - DaftarAkses                    : isian lebar/panjang gerbang & pintu
+ *   - BlokTarget                     : target jumlah (hitungan terbalik)
+ *   - RincianInti / RincianJumlahInti: lift & tangga gedung
+ *   - RincianPribadi / IsianLuasBangunan: tipe rumah pribadi
  */
 import { useEffect, useRef, useState } from 'react';
 import type { AksesLahanMasuk, AsumsiLahan, JenisAkses, JenisZona, LahanResponse, Persona, PolaLahan, RingkasanLahan, TipeLahan, TipeUnit } from '@/types';
@@ -11,6 +33,9 @@ import { PanelLayerLahan, type PropsLayerLahan } from './PanelLayerLahan';
 import { bandingkan, SKEMA_MAKS, type SkemaLahan } from '@/lib/skemaLahan';
 import { BarisSkor, KartuKesimpulan, kalimatWilayah } from './DetailLokasi';
 
+// ===== [BAGIAN] Tipe & konstanta panel =====
+
+/** Cara menggambar lahan di peta: kotak (4 sudut yang bisa ditarik) atau poligon bebas (klik sudut satu per satu). */
 export type ModeGambar = 'kotak' | 'poligon';
 
 /** Jenis unduhan: model 3D saja, data proyek (bisa dibuka lagi), atau GeoJSON untuk QGIS. */
@@ -19,6 +44,11 @@ export type JenisUnduhan = 'glb' | 'proyek' | 'geojson' | 'dxf';
 /** Laporan: CSV untuk spreadsheet, PDF lewat dialog cetak peramban. */
 export type JenisLaporan = 'csv' | 'pdf';
 
+/**
+ * Props PanelLahan. Semuanya datang dari Pages/Peta.tsx; panel ini hanya menampilkan dan memanggil callback.
+ * `data` = LahanResponse terakhir dari POST /api/lahan (null selama belum ada hasil), `memuat` = permintaan sedang jalan,
+ * `galat` = pesan error dari server (diterjemahkan lewat teksServer).
+ */
 type Props = {
     /** Unduh berkas dan buka berkas desain (lib/berkasLahan.ts); `mengunduh` = berkas sedang dibuat. */
     /** Area banjir InaRISK bertingkat >= nilai ini (1–3) menjadi area larangan bangun otomatis; null = mati. */
@@ -75,6 +105,7 @@ type Props = {
     onTutup: () => void;
 };
 
+/** Tab tipe bangunan yang diestimasi; kunci = `TipeLahan` yang dikirim ke server. */
 const TIPE: { kunci: TipeLahan; label: [string, string] }[] = [
     { kunci: 'rumah', label: ['Rumah tapak', 'Landed house'] },
     { kunci: 'kos', label: ['Kos', 'Boarding house'] },
@@ -82,6 +113,7 @@ const TIPE: { kunci: TipeLahan; label: [string, string] }[] = [
     { kunci: 'pribadi', label: ['Rumah pribadi', 'Private house'] },
 ];
 
+/** Definisi satu slider asumsi. `persen` = nilai 0–1 ditampilkan sebagai persen. */
 type Slider = { kunci: keyof AsumsiLahan; label: [string, string]; min: number; max: number; step: number; satuan: string; persen?: boolean };
 
 /** Pengaturan parkir kos/apartemen: sudut slot, jarak dari tepi zona, dan Max Run (0 = tanpa batas). Rentang sama dengan server. */
@@ -91,7 +123,11 @@ const PARKIR_LANJUT: Slider[] = [
     { kunci: 'maks_baris', label: ['Max Run (slot per deret)', 'Max run (stalls per row)'], min: 0, max: 40, step: 1, satuan: '' },
 ];
 
-/** Rentang mengikuti KapasitasLahan::RENTANG di server. */
+/**
+ * Rentang mengikuti KapasitasLahan::RENTANG di server.
+ * [RUMUS] Slider hanya membatasi input di UI; server tetap menjepit (clamp) nilai ke rentangnya sendiri dan
+ * mengembalikan nilai yang benar-benar dipakai di `data.asumsi`.
+ */
 const SLIDER: Record<TipeLahan, Slider[]> = {
     rumah: [
         { kunci: 'lebar_kavling', label: ['Lebar kavling', 'Plot width'], min: 4, max: 20, step: 0.5, satuan: 'm' },
@@ -141,6 +177,7 @@ const POLA: Record<TipeLahan, { kunci: PolaLahan; label: [string, string]; ket: 
     ],
 };
 
+/** Tombol "+ Zona" di grup Layer. Parkir disembunyikan untuk rumah tapak, kolam hanya untuk rumah pribadi (lihat filter di PanelLahan). */
 const ZONA_TAMBAH: { kunci: JenisZona; label: [string, string] }[] = [
     { kunci: 'bangunan', label: ['Gedung', 'Building'] },
     { kunci: 'parkir', label: ['Parkir', 'Parking'] },
@@ -149,6 +186,7 @@ const ZONA_TAMBAH: { kunci: JenisZona; label: [string, string] }[] = [
     { kunci: 'larangan', label: ['Larangan', 'No-build'] },
 ];
 
+/** Label legenda komposisi unit kos/apartemen (`kapasitas.komposisi`). */
 const TIPE_UNIT: { kunci: TipeUnit; label: [string, string] }[] = [
     { kunci: 'studio', label: ['Studio', 'Studio'] },
     { kunci: '1br', label: ['1 kamar', '1 bedroom'] },
@@ -156,14 +194,19 @@ const TIPE_UNIT: { kunci: TipeUnit; label: [string, string] }[] = [
     { kunci: 'kamar', label: ['Kamar kos', 'Boarding room'] },
 ];
 
+// ===== [BAGIAN] Format angka =====
+
+/** Format angka sesuai bahasa (id-ID: 1.234,5; en-US: 1,234.5) dengan maksimal `desimal` angka di belakang koma. */
 function angka(n: number, bahasa: Bahasa, desimal = 0): string {
     return n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { minimumFractionDigits: 0, maximumFractionDigits: desimal });
 }
 
+/** [RUMUS] Luas >= 10.000 m² ditampilkan dalam hektare (1 ha = 10.000 m²), di bawahnya dalam m². */
 function luasTeks(m2: number, bahasa: Bahasa): string {
     return m2 >= 10000 ? `${angka(m2 / 10000, bahasa, 2)} ha` : `${angka(m2, bahasa)} m²`;
 }
 
+/** Ikon SVG kecil untuk tombol mode gambar (kotak / poligon). */
 function IkonMode({ mode }: { mode: ModeGambar }) {
     return mode === 'kotak' ? (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden="true">
@@ -176,9 +219,16 @@ function IkonMode({ mode }: { mode: ModeGambar }) {
     );
 }
 
-/** Simpan beberapa skema lalu bandingkan angkanya; laporan CSV/PDF dari hasil yang sedang tampil. */
+// ===== [BAGIAN] Skema & laporan, berkas unduh/impor =====
+
+/**
+ * Simpan beberapa skema lalu bandingkan angkanya; laporan CSV/PDF dari hasil yang sedang tampil.
+ * Skema hanya hidup di state Peta.tsx (sesi ini, maks. SKEMA_MAKS); tidak dikirim ke server.
+ * `hasilSiap` = hasil server sudah ada, tidak sedang memuat, dan tipenya sama dengan tab aktif.
+ */
 function SkemaLaporan({ skema, hasilSiap, onSimpan, onBuka, onHapus, onLaporan }: { skema: SkemaLahan[]; hasilSiap: boolean; onSimpan: () => void; onBuka: (id: string) => void; onHapus: (id: string) => void; onLaporan: (j: JenisLaporan) => void }) {
     const { t, bahasa } = useBahasa();
+    // Tabel pembanding baru berarti bila ada minimal 2 skema; bandingkan() (lib/skemaLahan.ts) menandai nilai terbaik/melanggar per baris.
     const baris = skema.length >= 2 ? bandingkan(skema) : [];
     const fmt = (v: number | null) => (v === null ? '–' : angka(v, bahasa, 1));
     return (
@@ -243,6 +293,7 @@ function BerkasLahan({ adaLahan, hasilSiap, mengunduh, onUnduh, onImpor }: { ada
     const { t } = useBahasa();
     const [buka, setBuka] = useState(false);
     const input = useRef<HTMLInputElement>(null);
+    // Tiap baris: [jenis, judul, keterangan, nama ikon, boleh diklik]. Berkas yang butuh geometri hasil hitungan menunggu `hasilSiap`.
     const pilihan: [JenisUnduhan, string, string, string, boolean][] = [
         ['glb', t('Model 3D (.glb)', '3D model (.glb)'), t('Bentuk 3D saja, untuk Blender atau SketchUp', '3D shape only, for Blender or SketchUp'), 'box', hasilSiap],
         ['proyek', t('Data proyek (.nalarruang.json)', 'Project data (.nalarruang.json)'), t('Bisa dibuka lagi di sini: lokasi, bentuk, zona, asumsi', 'Can be reopened here: location, shape, zones, assumptions'), 'file-json', adaLahan],
@@ -299,6 +350,13 @@ function BerkasLahan({ adaLahan, hasilSiap, mengunduh, onUnduh, onImpor }: { ada
     );
 }
 
+// ===== [BAGIAN] Komponen utama PanelLahan =====
+
+/**
+ * [FR-23] Panel Uji Lahan. Urutan isi dari atas: kepala (undo/redo/tutup), mode gambar, unduh/impor, petunjuk
+ * (bila lahan belum ada), tab tipe, pola tata letak, grup Layer + larangan banjir, grup Akses, skema & laporan,
+ * tombol 3D, lalu keadaan galat/memuat atau IsiLahan (hasil).
+ */
 export function PanelLahan(props: Props) {
     const { t } = useBahasa();
     const { data, mode } = props;
@@ -448,21 +506,34 @@ export function PanelLahan(props: Props) {
     );
 }
 
+// ===== [BAGIAN] Hasil Uji Lahan (IsiLahan) =====
+
+/**
+ * [FR-23] Isi hasil POST /api/lahan: kartu estimasi kapasitas (jumlah + rincian + legenda), bar Ringkasan
+ * kepatuhan, slider asumsi, data lahan (luas, wilayah, zona RDTR, KDB/KLB, banjir), lalu kecocokan gaya hidup.
+ * [FR-09] Baris skor persona memakai BarisSkor/KartuKesimpulan yang sama dengan Detail Lokasi (DetailLokasi.tsx);
+ * `sesi` = persona yang dipilih pengguna di sesi ini (hanya dipakai untuk menyorot, tidak disimpan).
+ */
 function IsiLahan({ data, memuat, tipe, asumsi, onAsumsi, sesi, targetJumlah, kunciUkuran, onTarget, onIntiOtomatis }: Props & { data: LahanResponse }) {
     const { t, bahasa } = useBahasa();
     const k = data.kapasitas;
+    // Label satuan dari server ('rumah' | 'kamar' | 'unit') ke pasangan [ID, EN].
     const satuan: Record<string, [string, string]> = { rumah: ['rumah', 'houses'], kamar: ['kamar', 'rooms'], unit: ['unit', 'units'] };
     const [satId, satEn] = satuan[k.satuan] ?? ['unit', 'units'];
+    // KDB/KLB dari asumsi (bukan RDTR DKI 2022) ditandai beda warna di bagian data lahan.
     const asumsiZona = data.intensitas.sumber === 'asumsi';
     // Hasil dari server boleh tertinggal sebentar dari tab yang dipilih; jangan menampilkan angka tipe lain.
     const sesuai = data.tipe === tipe;
     const targetAktif = targetJumlah != null;
     // Dengan target aktif: lantai selalu otomatis; ukuran (kavling, kamar, komposisi unit) otomatis kecuali dikunci.
     const UKURAN_OTOMATIS: (keyof AsumsiLahan)[] = ['lebar_kavling', 'luas_kamar', 'porsi_studio', 'porsi_2br'];
+    // Slider yang "otomatis" dikunci (disabled) dan menampilkan nilai hasil server, bukan nilai asumsi pengguna.
     const otomatis = (kunci: keyof AsumsiLahan) => targetAktif && !kunciUkuran && UKURAN_OTOMATIS.includes(kunci);
+    // Cadangan tampilan bila server tidak mengembalikan ukuran kavling: 6 × 15 m.
     const lebar = data.asumsi.lebar_kavling ?? 6;
     const panjang = data.asumsi.panjang_kavling ?? 15;
 
+    // [FR-17] Kalimat kesimpulan per persona sesi (kalimatWilayah dari DetailLokasi.tsx), dari match, jumlah fasilitas, dan fasilitas terdekat.
     const kesimpulan = sesi.map((p) => kalimatWilayah(p, data.match[p], data.jumlah_fasilitas[p] ?? 0, bahasa, data.terdekat[p] ?? null));
 
     return (
@@ -545,7 +616,10 @@ function IsiLahan({ data, memuat, tipe, asumsi, onAsumsi, sesi, targetJumlah, ku
                 {tipe === 'pribadi' && sesuai && <IsianLuasBangunan k={k} asumsi={asumsi} onAsumsi={onAsumsi} />}
                 <div className="nr-eyebrow">{t('Asumsi (geser untuk mengubah)', 'Assumptions (drag to change)')}</div>
                 {SLIDER[tipe].map((s) => {
+                    // Urutan sumber nilai: hasil server bila slider otomatis (target aktif), selain itu asumsi pengguna,
+                    // lalu nilai yang dipakai server, lalu batas bawah slider.
                     const nilai = Number((otomatis(s.kunci) ? data.asumsi[s.kunci] : asumsi[s.kunci]) ?? data.asumsi[s.kunci] ?? s.min);
+                    // Teks nilai di kanan slider; beberapa nilai punya arti khusus (Max Run < 2 = tanpa batas, 0 mobil/kolam = tanpa).
                     const tampil = s.persen
                         ? `${Math.round(nilai * 100)}%`
                         : s.kunci === 'maks_baris' && nilai < 2
@@ -625,9 +699,16 @@ function IsiLahan({ data, memuat, tipe, asumsi, onAsumsi, sesi, targetJumlah, ku
     );
 }
 
-/** Bar ringkasan kepatuhan seperti tabel TestFit: angka terpakai vs batas RDTR, merah bila lewat batas. */
+// ===== [BAGIAN] Ringkasan kepatuhan, akses, target =====
+
+/**
+ * Bar ringkasan kepatuhan seperti tabel TestFit: angka terpakai vs batas RDTR, merah bila lewat batas.
+ * [RUMUS] KDB = tapak bangunan / luas lahan (%), KLB = total luas lantai / luas lahan (rasio), KDH = taman / luas lahan (%, batas minimum).
+ * Angka dan daftar `pelanggaran` dihitung server (RingkasanLahan); di sini hanya ditampilkan.
+ */
 function Ringkasan({ r, parkir }: { r: RingkasanLahan; parkir?: { butuh: number; muat: number } }) {
     const { t, bahasa } = useBahasa();
+    // Sel diberi warna merah bila kuncinya ada di `r.pelanggaran` dari server.
     const langgar = (k: RingkasanLahan['pelanggaran'][number]) => r.pelanggaran.includes(k);
     const sel: { kunci: string; label: string; nilai: string; batas: string | null; merah: boolean; judul: string }[] = [
         { kunci: 'kdb', label: 'KDB', nilai: `${angka(r.kdb_terpakai, bahasa, 1)}%`, batas: `${angka(r.kdb_batas, bahasa)}%`, merah: langgar('kdb'), judul: t('Koefisien Dasar Bangunan: tapak bangunan dibanding luas lahan', 'Building coverage ratio') },
@@ -659,6 +740,8 @@ function Ringkasan({ r, parkir }: { r: RingkasanLahan; parkir?: { butuh: number;
  */
 function DaftarAkses({ akses, server, onAkses }: { akses: AksesLahanMasuk[]; server: { id: number; jenis: string; lebar: number; panjang?: number; otomatis?: boolean }[]; onAkses: (a: AksesLahanMasuk[]) => void }) {
     const { t, bahasa } = useBahasa();
+    // Ubah satu angka akses ke-i. Koma desimal (gaya Indonesia) diterima; kolom kosong/tidak valid menghapus kuncinya
+    // sehingga server memakai nilai bawaan. `server` = nilai yang benar-benar dipakai server, ditampilkan sebagai placeholder.
     const ubah = (i: number, kunci: 'lebar' | 'panjang', teks: string) => {
         const n = Number(teks.replace(',', '.'));
         onAkses(
@@ -671,12 +754,14 @@ function DaftarAkses({ akses, server, onAkses }: { akses: AksesLahanMasuk[]; ser
             }),
         );
     };
+    // Penomoran terpisah untuk gerbang dan pintu (Gerbang 1, 2..., Pintu 1, 2...).
     let nGerbang = 0;
     let nPintu = 0;
 
     return (
         <ul className="nr-lahan__aksesdaftar" aria-label={t('Gerbang dan pintu', 'Gates and doors')}>
             {akses.map((a, i) => {
+                // Pasangan akses di respons server: `id` akses = urutan di larik `akses` permintaan.
                 const s = server.find((x) => x.id === i && x.jenis === a.jenis);
                 const gerbang = a.jenis === 'gerbang';
                 const nomor = gerbang ? ++nGerbang : ++nPintu;
@@ -754,8 +839,10 @@ function BlokTarget({ data, tipe, asumsi, targetJumlah, kunciUkuran, onTarget }:
 
     const satuan: [string, string] = k.satuan === 'rumah' ? ['rumah', 'houses'] : k.satuan === 'kamar' ? ['kamar', 'rooms'] : ['unit', 'units'];
     const labelUkuran: [string, string] = tipe === 'rumah' ? ['Kunci ukuran kavling', 'Lock plot size'] : tipe === 'kos' ? ['Kunci ukuran kamar', 'Lock room size'] : ['Kunci komposisi unit', 'Lock unit mix'];
+    // Hasil pencarian target dari server (TargetLahan): tercapai/tidak, jumlah maksimum yang muat, ukuran yang dipakai.
     const info = data.target;
 
+    // Lepas target: salin lebar kavling/luas kamar/porsi unit/lantai yang ditemukan server ke asumsi, supaya desain tidak melompat.
     const lepas = () => {
         const hasil: AsumsiLahan = { ...asumsi };
         const d = data.asumsi;
@@ -766,6 +853,7 @@ function BlokTarget({ data, tipe, asumsi, targetJumlah, kunciUkuran, onTarget }:
         onTarget({ jumlah: null, asumsi: hasil });
     };
 
+    // Kalimat ukuran yang menyesuaikan: lebar kavling (rumah), luas kamar (kos), atau rata-rata luas unit (apartemen).
     const ukuranTeks = (u: NonNullable<LahanResponse['target']>['ukuran']): string => {
         if (u.nama === 'lebar_kavling') return t(`kavling lebar ${angka(u.nilai, bahasa, 1)} m`, `plot width ${angka(u.nilai, bahasa, 1)} m`);
         if (u.nama === 'luas_kamar') return t(`kamar ${angka(u.nilai, bahasa, 1)} m²`, `rooms ${angka(u.nilai, bahasa, 1)} m²`);
@@ -825,13 +913,18 @@ function BlokTarget({ data, tipe, asumsi, targetJumlah, kunciUkuran, onTarget }:
     );
 }
 
+// ===== [BAGIAN] Lift/tangga dan rumah pribadi =====
+
 /**
  * Ruang lift/tangga gedung: jumlahnya dan slot unit per lantai yang dipakai (slot itu tidak dihitung sebagai unit). Posisi yang
  * digeser sendiri ditandai manual, dengan peringatan bila ada unit > 20 m dari tangga dan tombol kembali ke otomatis.
+ * Penempatan manual: pengguna menahan lalu menggeser lift/tangga di peta; posisinya dikirim sebagai `inti[]` di POST /api/lahan.
  */
 function RincianInti({ inti, kos, onOtomatis }: { inti: NonNullable<LahanResponse['kapasitas']['inti']>; kos: boolean; onOtomatis?: () => void }) {
     const { t, bahasa } = useBahasa();
     const satuan = kos ? t('kamar', 'rooms') : t('unit', 'units');
+    // [RUMUS] `jauh` = unit per lantai yang lebih dari 20 m (IntiGedung::JARAK_MAKS) dari inti lift/tangga terdekat, diukur
+    // antarpusat oleh server (IntiGedung::jauh). Penempatan otomatis menambah tangga sampai semua unit terjangkau, jadi biasanya 0.
     const jauh = inti.jauh ?? 0;
     const catatan = (
         <>
@@ -858,8 +951,10 @@ function RincianInti({ inti, kos, onOtomatis }: { inti: NonNullable<LahanRespons
     );
 }
 
+/** Satu baris "N inti lift + M tangga (memakai X unit per lantai)" untuk kartu hasil. */
 function RincianJumlahInti({ inti, kos }: { inti: NonNullable<LahanResponse['kapasitas']['inti']>; kos: boolean }) {
     const { t, bahasa } = useBahasa();
+    // [RUMUS] `inti.tangga` menghitung semua inti (inti lift juga punya tangga), jadi tangga saja = tangga − lift.
     const tangga = inti.tangga - inti.lift;
     const bagian = [
         ...(inti.lift > 0 ? [t(`${angka(inti.lift, bahasa)} inti lift`, `${angka(inti.lift, bahasa)} lift core${inti.lift > 1 ? 's' : ''}`)] : []),
@@ -876,7 +971,9 @@ function RincianJumlahInti({ inti, kos }: { inti: NonNullable<LahanResponse['kap
 /** Rincian kartu hasil rumah pribadi: luas bangunan, lantai, tapak, perkiraan kamar, carport, kolam. */
 function RincianPribadi({ k }: { k: LahanResponse['kapasitas'] }) {
     const { t, bahasa } = useBahasa();
+    // Aman memakai `!`: komponen ini hanya dirender bila `data.tipe === 'pribadi' && k.pribadi` (lihat IsiLahan).
     const p = k.pribadi!;
+    // Jumlah mobil yang benar-benar muat di carport (slot parkir hasil server).
     const muat = k.parkir?.muat ?? 0;
     return (
         <>
@@ -908,6 +1005,7 @@ function IsianLuasBangunan({ k, asumsi, onAsumsi }: { k: LahanResponse['kapasita
         setTeks(asumsi.luas_bangunan != null ? String(asumsi.luas_bangunan) : '');
     }, [asumsi.luas_bangunan]);
     const rekom = k.pribadi?.rekomendasi_luas_bangunan ?? 0;
+    // Salinan asumsi tanpa kunci `luas_bangunan` (= minta rekomendasi server).
     const tanpaLuas = (): AsumsiLahan => {
         const { luas_bangunan: _lama, ...sisa } = asumsi;
         return sisa;
@@ -920,6 +1018,7 @@ function IsianLuasBangunan({ k, asumsi, onAsumsi }: { k: LahanResponse['kapasita
             if (diisi) onAsumsi(tanpaLuas());
             return;
         }
+        // [RUMUS] Jepit ke 20–5.000 m² (sama dengan server) lalu bulatkan; kirim hanya bila nilainya berubah.
         const bulat = Math.round(Math.min(5000, Math.max(20, n)));
         setTeks(String(bulat));
         if (bulat !== asumsi.luas_bangunan) onAsumsi({ ...tanpaLuas(), luas_bangunan: bulat });

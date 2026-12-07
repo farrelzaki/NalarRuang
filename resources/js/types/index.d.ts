@@ -1,15 +1,38 @@
 /**
  * Tipe yang mencerminkan kontrak API (docs/SISTEM.md bagian 2).
  * Milik bersama Farrel, Adzkia, dan Nur'Afia: ubah hanya setelah kontrak disepakati.
+ *
+ * [FR-12][API] Tiap tipe *Response/*Request di sini = bentuk JSON satu endpoint RESTful di routes/api.php.
+ * Pemakai utama: lib/api.ts (memberi tipe pada hasil fetch), Pages/Peta.tsx, dan komponen panel.
+ * Tipe listing FR-24 sengaja dipisah di types/perumahan.ts.
+ *
+ * Daftar isi (cari dengan Ctrl+F):
+ *   - Persona, RincianSub, LayerKey               : kunci persona [FR-09][SUBPREF] dan layer [FR-03]
+ *   - HealthResponse                              : GET /api/health
+ *   - LayerResponse                               : GET /api/layers/{layer_id} [FR-03]
+ *   - HasilSearch, SearchResponse                 : GET /api/search [FR-05][FR-06]
+ *   - InspectTitik/Wilayah/Area, FaktaFasilitas   : GET /api/inspect [FR-08][FR-09][FR-17]
+ *   - SaranLokasi                                 : GET /api/lokasi [FR-10]
+ *   - RuteModa, LangkahRute, RutePribadi, RutePublik, CommuteResponse, RuteTampil : GET /api/commute [FR-11]
+ *   - TipeLahan ... LahanRequest, KapasitasLahan, TargetLahan, LahanResponse    : POST /api/lahan [FR-23]
  */
 import type { FeatureCollection, Geometry, LineString, MultiLineString, MultiPolygon, Point, Polygon } from 'geojson';
 
-/** Empat persona SRS + Family, Wellness, Investor (evaluasi tim 29 Nov 2026). */
+/**
+ * Empat persona SRS + Family, Wellness, Investor (evaluasi tim 29 Nov 2026).
+ * [FR-09][BR-6] Persona pilihan pengguna hanya disimpan di sessionStorage klien (lib/nalar.ts) dan ikut dikirim di
+ * tiap permintaan (query string /api/search & /api/inspect, badan POST /api/lahan) untuk menghitung skor saat itu;
+ * server tidak menyimpannya.
+ */
 export type Persona = 'commuter' | 'driver' | 'social_vibe' | 'zen' | 'family' | 'wellness' | 'investor';
 
-/** Satu kebutuhan subpreferensi di fakta/rincian inspect (fase 6). */
+/**
+ * [SUBPREF] Satu kebutuhan subpreferensi di fakta/rincian inspect (fase 6): `grup`/`label` = nama kebutuhan,
+ * `nama` + `meter` = fasilitas terdekat dan jaraknya (null bila tidak ada), `jumlah` = banyaknya di dalam kawasan.
+ */
 export type RincianSub = { grup: string; label: string; nama: string | null; meter: number | null; jumlah?: number };
 
+/** [FR-03] Kunci layer peta = `{layer_id}` di GET /api/layers/{layer_id}. Enam layer SRS + 'rdtr' (zonasi RDTR DKI). */
 export type LayerKey = 'historis_risiko' | 'ekosistem' | 'kualitas_udara' | 'inklusivitas' | 'mobilitas' | 'mesin_waktu' | 'rdtr';
 
 /** Respons GET /api/health (setup; bukan bagian kontrak fitur). */
@@ -19,8 +42,13 @@ export type HealthResponse = {
     postgis: string | null;
 };
 
+/** [API] GET /api/layers/{layer_id}: GeoJSON FeatureCollection (WGS84, lng/lat); properti fitur berbeda per layer. */
 export type LayerResponse = FeatureCollection;
 
+/**
+ * [FR-06] Satu kawasan (kelurahan) di Top 3 rekomendasi. `match` = persen kecocokan, `pusat` = titik tujuan fly-to
+ * [FR-07], `geometri` = batas kawasan untuk disorot di peta [FR-02], `alasan` = kalimat penjelas.
+ */
 export type HasilSearch = {
     wilayah_id: number;
     nama: string;
@@ -32,6 +60,10 @@ export type HasilSearch = {
     alasan: string;
 };
 
+/**
+ * [API] GET /api/search [FR-05][FR-06][FR-15]: tepat 3 hasil terurut dari kecocokan tertinggi, atau `hasil` kosong dengan
+ * `message` (kueri di luar cakupan, tidak dipahami, atau kawasan cocok kurang dari 3) — lihat SearchController.
+ */
 export type SearchResponse = {
     persona: Persona[];
     hindari_banjir?: boolean;
@@ -39,8 +71,19 @@ export type SearchResponse = {
     message?: string;
 };
 
+/**
+ * Satu baris ringkasan layer di Detail Lokasi titik (InspectController): 'stasiun'/'tol' terdekat, 'hijau' = kafe/restoran
+ * terdekat (Social & Vibe; namanya hanya kunci ikon/warna), 'banjir'/'banjir-1..3' = tingkat bahaya InaRISK,
+ * 'genangan' = tergenang banjir BNPB 1 Jan 2020, 'legal' = zonasi RDTR.
+ */
 export type RingkasanLayer = { jenis: 'stasiun' | 'tol' | 'hijau' | 'banjir' | 'banjir-1' | 'banjir-2' | 'banjir-3' | 'genangan' | 'legal'; teks: string };
 
+/**
+ * [API] GET /api/inspect?lat=&lng= [FR-08][FR-09]: Detail Lokasi untuk satu titik.
+ * [RUMUS] `stars` = bintang 0–3 per persona dari jarak fasilitas utama terdekat (`jarak_meter`):
+ * <= 1,2 km = 3, <= 2,5 km = 2, <= 5 km = 1, lebih jauh = 0; null = persona tidak diminta / data tidak ada.
+ * Skor dihitung di server (Services/PersonaScoring), klien hanya menampilkan.
+ */
 export type InspectTitik = {
     jenis_geometri: 'titik';
     nama: string;
@@ -61,6 +104,7 @@ export type InspectTitik = {
     catatan?: string | null;
 };
 
+/** [FR-17] Fakta per persona untuk kalimat kesimpulan otomatis: fasilitas terdekat (`nama`, `meter`) plus data pendukung. */
 export type FaktaFasilitas = {
     nama: string;
     meter: number;
@@ -77,6 +121,10 @@ export type FaktaFasilitas = {
     klb?: number | null;
 };
 
+/**
+ * [API] GET /api/inspect?wilayah_id= [FR-08][FR-09]: Detail Lokasi satu kelurahan (mis. dari klik Top 3).
+ * Untuk wilayah skornya berupa centang: `match[persona]` = kawasan memenuhi kebutuhan persona tersebut.
+ */
 export type InspectWilayah = {
     jenis_geometri: 'wilayah';
     nama: string;
@@ -105,11 +153,13 @@ export type InspectArea = Omit<InspectWilayah, 'jenis_geometri' | 'penduduk'> & 
     banjir: { porsi_rawan: number; sumber: string };
 };
 
+/** Gabungan respons /api/inspect; bedakan lewat `jenis_geometri` ('titik' | 'wilayah' | 'area'). */
 export type InspectResponse = InspectTitik | InspectWilayah | InspectArea;
 
 /** Respons GET /api/lokasi (saran kolom titik A/B, FR-10). */
 export type SaranLokasi = { nama: string; keterangan: string; jenis: 'wilayah' | 'stasiun' | 'halte' | 'poi'; lat: number; lng: number };
 
+/** [FR-11] Angka dasar satu rute: jarak (km), waktu tempuh (menit), dan perkiraan biaya (Rupiah). */
 export type RuteModa = {
     jarak_km: number;
     waktu_menit: number;
@@ -122,6 +172,7 @@ export type LangkahRute =
     | { tipe: 'naik'; moda: string; jenis: string; lin: string; dari: string; ke: string; henti: number; menit: number; meter: number; garis?: number | null }
     | { tipe: 'pindah'; di: string; ke: string; menit: number; meter: number };
 
+/** [FR-11] Rute kendaraan pribadi (mobil/motor). `geometri` = garis rute dari layanan routing untuk digambar di peta. */
 export type RutePribadi = RuteModa & {
     geometri: LineString;
     biaya_bbm?: number;
@@ -132,6 +183,7 @@ export type RutePribadi = RuteModa & {
     jalan_kaki_alternatif?: { menit: number; meter: number } | null;
 };
 
+/** [FR-11] Rute transportasi umum (KRL/MRT/LRT/TransJakarta + jalan kaki/ojol); `langkah` = urutan perjalanan. */
 export type RutePublik = RuteModa & {
     rincian: string;
     biaya_transum?: number;
@@ -141,7 +193,10 @@ export type RutePublik = RuteModa & {
     geometri: { jalan_kaki: LineString[]; ojol?: LineString[]; rel: LineString | MultiLineString };
 };
 
-/** Maks 3 rute, terurut dari yang terbaik (tercepat/termurah), ala Google Maps. */
+/**
+ * [API] GET /api/commute?dari=&ke= [FR-10][FR-11]. Maks 3 rute, terurut dari yang terbaik (tercepat/termurah), ala Google Maps.
+ * `pribadi`/`publik` null bila moda itu tidak bisa dihitung; `catatan` = keterangan asumsi/keterbatasan.
+ */
 export type CommuteResponse = {
     pribadi: RutePribadi[] | null;
     publik: RutePublik[] | null;
@@ -279,6 +334,7 @@ export type LahanRequest = {
     persona?: Persona[];
 };
 
+/** [RUMUS] Hasil hitung kapasitas lahan: jumlah rumah/kamar/unit, lantai, luas tapak/lantai, dan rincian per tipe. */
 export type KapasitasLahan = {
     jumlah: number;
     satuan: 'rumah' | 'kamar' | 'unit';
@@ -327,8 +383,7 @@ export type KapasitasLahan = {
     };
 };
 
-/** Respons POST /api/lahan (FR-23). */
-/** Hasil pencarian target jumlah (null bila tidak ada target). */
+/** Hasil pencarian target jumlah (null bila tidak ada target). Dipakai di `LahanResponse.target`. */
 export type TargetLahan = {
     diminta: number;
     /** Jumlah yang diminta muat pada pengaturan ini. */
@@ -344,6 +399,11 @@ export type TargetLahan = {
     ukuran: { nama: 'lebar_kavling' | 'luas_kamar' | 'luas_rata_unit'; nilai: number };
 };
 
+/**
+ * [API] Respons POST /api/lahan (FR-23). Dihitung LahanController + Services/KapasitasLahan; luas/keliling dari PostGIS.
+ * Berisi data lahan (luas, wilayah, zonasi RDTR, intensitas KDB/KLB, banjir), skor persona [FR-09], asumsi yang
+ * benar-benar dipakai server, kapasitas, ringkasan kepatuhan, serta geometri hasil (zona, akses, isi kapasitas).
+ */
 export type LahanResponse = {
     luas_m2: number;
     keliling_m: number;

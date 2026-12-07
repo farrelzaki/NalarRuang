@@ -1,18 +1,37 @@
 /**
  * Isi peta yang tidak bergantung pada pustaka peta: teks popup, label jenis, warna titik.
  * Dipakai bersama oleh PetaExplorer (Leaflet) dan PetaMapLibre agar teksnya selalu sama.
+ *
+ * [FR-08] Isi popup fitur peta (tombol "Lihat detail" membuka Detail Lokasi). [FR-03] Label jenis per layer.
+ * Teks dwibahasa lewat `tr()` (Indonesia/Inggris, SRS B02).
+ * Pemakai lain: Pages/Peta.tsx (luasPoligonM2, teksLuas untuk alat Area).
+ *
+ * Isi:
+ *   - esc, tr, ponsel                      : utilitas (escape HTML, teks dwibahasa, deteksi layar ponsel)
+ *   - popupHtml, labelJenis, deskripsi      : HTML kartu popup dan kalimat penjelasan per jenis fitur
+ *   - isiPopupUmum, isiPopupRdtr, isiPopup  : susunan [jenis, judul, isi, sumber] per layer
+ *   - ATRIBUSI_DATA                         : [DATA] atribusi sumber data dan lisensi
+ *   - lingkaranCincin, luasPoligonM2, teksLuas : [RUMUS] geometri alat Titik/Area
+ *   - htmlPinListing                        : [FR-24] penanda listing rumah
  */
 import type { Feature } from 'geojson';
 import { bahasaAktif, pilihTeks } from '@/lib/bahasa';
 
+/** Escape karakter HTML. Wajib untuk semua teks data (nama fitur dari OSM/pengguna) sebelum masuk innerHTML popup. */
 export function esc(s: unknown): string {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+/** Teks dwibahasa di luar React: memilih `id` atau `en` sesuai bahasa aktif (lib/bahasa). */
 export const tr = (id: string, en: string) => pilihTeks(bahasaAktif(), id, en);
 
+/** Lebar layar < 768 px dianggap ponsel (panel di bawah, bukan di kiri), dipakai untuk padding peta dan lebar popup. */
 export const ponsel = () => window.innerWidth < 768;
 
+/**
+ * [FR-08] HTML kartu popup (komponen PopupPeta design-system 8.16). Semua argumen di-escape.
+ * Tombol ber-atribut `data-detail` dicari oleh PetaExplorer/PetaMapLibre lalu dihubungkan ke onLihatDetail (Detail Lokasi).
+ */
 export function popupHtml(jenis: string, judul: string, isi: string, sumber: string): string {
     return `<div class="nr-popup" role="dialog" aria-label="${esc(judul)}">
         <div class="nr-popup__top"><div><div class="nr-eyebrow">${esc(jenis)}</div><h3 class="nr-popup__title">${esc(judul)}</h3></div></div>
@@ -25,6 +44,7 @@ export function popupHtml(jenis: string, judul: string, isi: string, sumber: str
         </div></div>`;
 }
 
+// Label tampilan per nilai properti `jenis` fitur GeoJSON dari /api/layers: [Indonesia, Inggris].
 const JENIS_LABEL: Record<string, [string, string]> = {
     banjir: ['Bahaya banjir', 'Flood hazard'], banjir_tampil: ['Kerawanan banjir', 'Flood susceptibility'], genangan: ['Genangan banjir 2020', '2020 flooding'], rth: ['Ruang terbuka hijau', 'Green open space'], poi: ['Tempat aktivitas', 'Activity spot'],
     akses: ['Akses disabilitas', 'Disability access'], trotoar: ['Trotoar', 'Sidewalk'], krl: ['Jalur KRL', 'KRL line'], mrt: ['Jalur MRT', 'MRT line'],
@@ -34,17 +54,23 @@ const JENIS_LABEL: Record<string, [string, string]> = {
     rdtr: ['Rencana Detail Tata Ruang', 'Detailed Spatial Plan'],
 };
 
+// Terjemahan istilah data (kategori/kelas/status dari server) ke Inggris; kontrak API tetap berbahasa Indonesia.
 const ISTILAH_EN: Record<string, string> = {
     Kafe: 'Café', Restoran: 'Restaurant', 'Makanan cepat saji': 'Fast food', Mal: 'Mall', Perpustakaan: 'Library', rendah: 'low', sedang: 'medium', tinggi: 'high',
     'Dalam pembangunan': 'Under construction', 'dalam pembangunan': 'under construction', rencana: 'planned', Permukiman: 'Residential', permukiman: 'residential',
 };
 export const istilah = (v: unknown) => (bahasaAktif() === 'en' ? (ISTILAH_EN[String(v)] ?? String(v)) : String(v));
 
+/** Label jenis fitur sesuai bahasa; jenis tak dikenal -> "Fitur". */
 export function labelJenis(jenis: string): string {
     const l = JENIS_LABEL[jenis];
     return l ? tr(l[0], l[1]) : tr('Fitur', 'Feature');
 }
 
+/**
+ * Kalimat isi popup per jenis fitur, dirakit dari properti GeoJSON (`p.jenis` menentukan cabang).
+ * Contoh: banjir_tampil menjelaskan indeks InaRISK, udara menampilkan PM2.5 dibanding baku mutu 15 µg/m³.
+ */
 export function deskripsi(p: Record<string, any>): string {
     switch (p.jenis) {
         case 'banjir': return tr(`Indeks bahaya banjir kelas ${p.kelas ?? '—'} menurut kajian InaRISK.`, `Flood hazard index: ${istilah(p.kelas ?? '—')} class, per the InaRISK assessment.`);
@@ -90,6 +116,7 @@ ${p.kota}` : ''}`;
 /** Warna titik fasilitas Ekosistem Mikro: oranye kafe & restoran, hijau taman, biru mal & belanja. */
 export function warnaEkosistem(f: Feature): string {
     const p = f.properties ?? {};
+    // Kategori ditebak dari kata kunci di kategori/jenis/nama (huruf kecil); bawaan = biru (mal & belanja).
     const kat = String(p.kategori ?? p.jenis ?? p.nama ?? '').toLowerCase();
     if (kat.includes('kafe') || kat.includes('cafe') || kat.includes('restoran') || kat.includes('restaurant') || kat.includes('kuliner') || kat.includes('makanan') || kat.includes('kopi') || kat.includes('coffee')) return '#d97706';
     if (kat.includes('taman') || kat.includes('rth') || kat.includes('park')) return '#22c55e';
@@ -99,10 +126,12 @@ export function warnaEkosistem(f: Feature): string {
 /** Isi popup per fitur: [jenis, judul, isi, sumber]. Layer RDTR punya susunan sendiri. */
 export type IsiPopup = [string, string, string, string];
 
+/** Susunan popup untuk semua layer kecuali RDTR; sumber bawaan "OSM" bila properti `sumber` kosong. */
 export function isiPopupUmum(p: Record<string, any>): IsiPopup {
     return [labelJenis(p.jenis), p.nama ?? labelJenis(p.jenis), deskripsi(p), `${tr('Sumber', 'Source')}: ${p.sumber ?? 'OSM'}`];
 }
 
+/** Susunan popup RDTR: nama dan kode zona dicari dari beberapa kemungkinan nama kolom shapefile (huruf besar/kecil berbeda antar-sumber). */
 export function isiPopupRdtr(p: Record<string, any>): IsiPopup {
     const namaZona = p.NAMZON_1 ?? p.namzon_1 ?? p.NAMOBJ ?? p.NAMZON ?? p.NAMSZN ?? p.ZONA ?? p.peruntukan ?? 'Zonasi RDTR';
     const kodeZona = p.KODSZN_1 ?? p.kodszn_1 ?? p.KODZON_1 ?? p.kodzon_1 ?? p.KODZON ?? p.KODE ?? '—';
@@ -110,22 +139,27 @@ export function isiPopupRdtr(p: Record<string, any>): IsiPopup {
 }
 
 /** Isi popup sesuai layer asal fitur. */
+// Dipakai PetaMapLibre (layer diketahui dari id sumber `nr-src-<kunci>`). Parameter idFitur saat ini tidak dipakai.
 export function isiPopup(layer: string, p: Record<string, any>, idFitur?: unknown): IsiPopup {
     if (layer === 'rdtr') return isiPopupRdtr(p);
     return isiPopupUmum(p);
 }
 
 /** Atribusi sumber data yang tampil di pojok peta (HTML). */
+// [DATA] Lisensi: ODbL (Commute Data), CC BY 4.0 (SatPM ACAG), CC BY-NC 4.0 (JUTPI3/ModaHub). Dipakai PetaExplorer (Leaflet).
+// Di MapLibre atribusi tidak ditampilkan di peta; daftarnya di Menu > Tentang (lihat komentar di PetaMapLibre).
 export const ATRIBUSI_DATA =
     'Transit: <a href="https://data.commute.shiorilabs.id/">Commute Data Platform</a> (ODbL) · Banjir: InaRISK & BNPB · Zona: RDTR DKI 2022 · PM2.5: SatPM ACAG (CC BY 4.0) · Bus Bodetabek: Opentransum · Rencana 2045: JUTPI3 via <a href="https://modahub.petakpeta.com/atribusi">ModaHub</a> (CC BY-NC 4.0)';
 
 /* ---------------- Geometri bilah alat (Titik dan Area) ---------------- */
 
+// [RUMUS] Jari-jari rata-rata Bumi (meter, IUGG) dan faktor derajat -> radian. Perhitungan di klien, bukan PostGIS.
 const R_BUMI = 6_371_008.8;
 const RAD = Math.PI / 180;
 
 /** Lingkaran radius `meter` di sekitar titik, sebagai cincin [lng, lat] tertutup (cukup akurat untuk < 10 km). */
 export function lingkaranCincin(pusat: { lat: number; lng: number }, meter: number, sisi = 64): [number, number][] {
+    // [RUMUS] Jarak meter -> derajat lintang; derajat bujur diperlebar 1/cos(lintang) karena meridian menyempit ke kutub.
     const dLat = (meter / R_BUMI) / RAD;
     const dLng = dLat / Math.cos(pusat.lat * RAD);
     const cincin: [number, number][] = [];
@@ -139,6 +173,8 @@ export function lingkaranCincin(pusat: { lat: number; lng: number }, meter: numb
 /** Perkiraan luas poligon (m²) dari titik sudutnya; proyeksi ekuirektangular di lintang tengah, galat < 1% untuk area < 25 km². */
 export function luasPoligonM2(sudut: { lat: number; lng: number }[]): number {
     if (sudut.length < 3) return 0;
+    // [RUMUS] 1) Proyeksikan tiap titik ke meter (x = lng·R·cos(lat0), y = lat·R) dengan lat0 = rata-rata lintang.
+    //         2) Rumus shoelace: luas = |Σ (x1·y2 − x2·y1)| / 2. Poligon dianggap tertutup (titik terakhir -> titik pertama).
     const lat0 = (sudut.reduce((s, p) => s + p.lat, 0) / sudut.length) * RAD;
     const xy = sudut.map((p) => [p.lng * RAD * R_BUMI * Math.cos(lat0), p.lat * RAD * R_BUMI]);
     let s = 0;
@@ -151,6 +187,7 @@ export function luasPoligonM2(sudut: { lat: number; lng: number }[]): number {
 }
 
 /** "450 m²", "3,2 ha", atau "1,25 km²". */
+// Ambang satuan: >= 1.000.000 m² -> km², >= 10.000 m² -> hektare, selain itu m²; format angka mengikuti bahasa.
 export function teksLuas(m2: number): string {
     const angka = (n: number, d: number) => n.toLocaleString(bahasaAktif() === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: d });
     if (m2 >= 1_000_000) return `${angka(m2 / 1_000_000, 2)} km²`;

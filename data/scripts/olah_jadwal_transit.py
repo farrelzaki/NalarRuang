@@ -12,6 +12,12 @@ dicatat manual dari sumber resmi di data/transit/headway_rel.csv.
 
 Butuh: Python 3 (pustaka standar). Jalankan dari akar repo:  python data/scripts/olah_jadwal_transit.py
 GTFS disimpan di storage/app/tarik/gtfs_tj.zip (sama dengan tarik_data.py) sehingga jalan ulang tidak mengunduh lagi.
+
+[DATA] [FR-11] Konteks estimasi waktu tempuh transit. Keluaran didokumentasikan di data/transit/README.md;
+per pencarian kode, belum ada berkas di app/ atau database/ yang membaca headway_tj.csv langsung.
+
+Isi berkas: gtfs() (unduh/cache zip), baca() (CSV di dalam zip -> list dict), main() (gabung frequencies +
+trips + routes, tulis CSV).
 """
 import csv
 import io
@@ -26,6 +32,7 @@ KELUAR = 'data/transit/headway_tj.csv'
 
 
 def gtfs():
+    """[DATA] Zip GTFS resmi TransJakarta (diunduh sekali ke CACHE, dibuka sebagai ZipFile)."""
     if not os.path.exists(CACHE):
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         req = urllib.request.Request(GTFS_TJ, headers={'User-Agent': UA})
@@ -35,11 +42,14 @@ def gtfs():
 
 
 def baca(z, nama):
+    """Baca satu berkas CSV GTFS di dalam zip. 'utf-8-sig' membuang BOM di awal berkas GTFS."""
     return list(csv.DictReader(io.TextIOWrapper(z.open(nama), encoding='utf-8-sig')))
 
 
 def main():
+    """Satu baris per entri frequencies.txt: trip -> rute, headway (menit) dan rata-rata waktu tunggu."""
     z = gtfs()
+    # Indeks pencarian: route_id -> rute, trip_id -> trip (relasi GTFS: frequencies -> trips -> routes).
     rute = {r['route_id']: r for r in baca(z, 'routes.txt')}
     trip = {t['trip_id']: t for t in baca(z, 'trips.txt')}
     baris = []
@@ -48,6 +58,7 @@ def main():
         if not t:
             continue
         r = rute.get(t['route_id'], {})
+        # [RUMUS] headway detik -> menit; tunggu rata-rata = headway / 2 (penumpang datang acak).
         h = int(f['headway_secs']) / 60
         baris.append({
             'kode_rute': r.get('route_short_name') or t['route_id'], 'nama_rute': r.get('route_long_name'),

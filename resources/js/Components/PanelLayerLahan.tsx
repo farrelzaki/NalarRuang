@@ -5,6 +5,13 @@
  *
  * Semua perubahan daftar zona lewat `onUbah(daftarBaru)`; logikanya murni di lib/layerLahan.ts. Zona bawaan pola (belum
  * diubah pengguna) ikut tampil; mengubah apa pun menjadikannya zona pengguna.
+ *
+ * [FR-23] Dirender di dalam grup "Layer" PanelLahan.tsx (`<PanelLayerLahan {...props.layer} />`); props `layer` disusun
+ * Pages/Peta.tsx. Tidak memanggil API: perubahan zona -> onUbah -> state Peta.tsx -> ikut terkirim di POST /api/lahan
+ * berikutnya (diubah ke bentuk server lewat keZonaApi di lib/layerLahan.ts).
+ *
+ * Daftar isi: tipe IsiLayer & PropsLayerLahan, label LABEL_JENIS/LABEL_ISI, komponen PanelLayerLahan (daftar layer,
+ * aksi layer terpilih, induk/sub-layer, arah parkir, aksi "semua sejenis"), dan IsiHasil (sembunyikan isi hasil per jenis).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JenisZona, ZonaLahan } from '@/types';
@@ -14,8 +21,10 @@ import {
 } from '@/lib/layerLahan';
 import { Ikon } from './Dasar';
 
+/** Satu jenis isi hasil hitungan server (mis. 'unit', 'slot') dan jumlah fiturnya di `geometri_kapasitas`. */
 export type IsiLayer = { jenis: string; jumlah: number };
 
+/** Props panel layer; dipakai juga sebagai tipe prop `layer` di PanelLahan. */
 export type PropsLayerLahan = {
     /** Daftar layer yang tampil (zona pengguna, atau zona bawaan pola bila belum ada). */
     zona: ZonaLahan[];
@@ -39,8 +48,10 @@ export type PropsLayerLahan = {
     onIsi: (jenis: string, tampil: boolean) => void;
 };
 
+/** Nama bawaan layer per jenis zona [ID, EN]; dipakai sebagai "Gedung 1", "Parkir 2", dst. */
 const LABEL_JENIS: Record<JenisZona, [string, string]> = { bangunan: ['Gedung', 'Building'], parkir: ['Parkir', 'Parking'], taman: ['Taman', 'Park'], larangan: ['Larangan bangun', 'No-build'], kolam: ['Kolam renang', 'Pool'] };
 
+/** Label jenis fitur `geometri_kapasitas` dari server (lihat LahanResponse di types/index.d.ts); jenis tak dikenal tampil apa adanya. */
 const LABEL_ISI: Record<string, [string, string]> = {
     unit: ['Unit', 'Units'],
     kavling: ['Kavling', 'Plots'],
@@ -62,10 +73,17 @@ const LABEL_ISI: Record<string, [string, string]> = {
 
 const angka = (n: number, bahasa: string) => n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: 0 });
 
+/**
+ * [FR-23] Daftar layer Uji Lahan. Baris pertama selalu "Lahan" (hanya bisa dikunci), lalu zona dalam bentuk pohon
+ * (sub-layer menjorok). Semua aksi (sembunyi, kunci, ganti nama, urutan, duplikat, hapus, induk, arah parkir) memanggil
+ * fungsi murni lib/layerLahan.ts yang mengembalikan larik zona baru, lalu `terapkan` meneruskannya ke onUbah.
+ */
 export function PanelLayerLahan(props: PropsLayerLahan) {
     const { t, bahasa } = useBahasa();
     const { zona, dipilih } = props;
+    // uid layer yang sedang diganti namanya (kolom input tampil menggantikan tombol nama).
     const [ganti, setGanti] = useState<string | null>(null);
+    // Urutan tampil berbentuk pohon: tiap zona + kedalaman (0 = layer utama, 1+ = sub-layer).
     const pohon = useMemo(() => urutanTampil(zona), [zona]);
     const terpilih = zona.find((z) => z.uid === dipilih) ?? null;
 
@@ -74,6 +92,7 @@ export function PanelLayerLahan(props: PropsLayerLahan) {
         if (dipilih && !terpilih) props.onPilih(null);
     }, [dipilih, terpilih]);
 
+    // Nomor urut per jenis (Gedung 1, Gedung 2, Parkir 1, ...) untuk nama bawaan layer.
     const nomorJenis = useMemo(() => {
         const hitung: Record<string, number> = {};
         const hasil = new Map<string, number>();
@@ -90,6 +109,8 @@ export function PanelLayerLahan(props: PropsLayerLahan) {
     };
     const tampilNama = (z: ZonaLahan) => z.nama ?? namaDasar(z);
 
+    // Sebagian fungsi lib/layerLahan.ts (mis. pindahUrutan, hapusZona, aturInduk) mengembalikan larik yang sama bila tidak
+    // ada perubahan; hanya larik baru yang diteruskan ke onUbah.
     const terapkan = (baru: ZonaLahan[]) => {
         if (baru !== zona) props.onUbah(baru);
     };
@@ -101,6 +122,7 @@ export function PanelLayerLahan(props: PropsLayerLahan) {
         if (pindah !== zona) terapkan(resetTarik(pindah));
     };
 
+    // Calon induk untuk dropdown "Sub-layer dari"; bisaJadiInduk menolak dirinya sendiri dan keturunannya (siklus).
     const kandidatInduk = terpilih ? zona.filter((z) => bisaJadiInduk(zona, terpilih.uid, z.uid)) : [];
 
     return (
@@ -275,6 +297,8 @@ export function PanelLayerLahan(props: PropsLayerLahan) {
                                         ['putar', t('Putar', 'Rotate'), t('Sudut bebas (dikunci)', 'Any angle (locked)')],
                                     ] as const
                                 ).map(([k, label, judul]) => {
+                                    // [RUMUS] Arah deret parkir dalam derajat dari utara: 90 = horizontal (barat–timur), 0 = vertikal
+                                    // (utara–selatan), sudut lain = diputar bebas, undefined = otomatis mengikuti sisi terpanjang zona.
                                     const a = terpilih.arah;
                                     const aktif = k === 'otomatis' ? a === undefined : k === 'h' ? a === 90 : k === 'v' ? a === 0 : a !== undefined && a !== 0 && a !== 90;
                                     return (
@@ -320,7 +344,10 @@ export function PanelLayerLahan(props: PropsLayerLahan) {
     );
 }
 
-/** Daftar jenis isi hasil hitungan; tiap jenis bisa disembunyikan dari peta (hitungan tidak berubah). */
+/**
+ * Daftar jenis isi hasil hitungan; tiap jenis bisa disembunyikan dari peta (hitungan tidak berubah).
+ * Isi hasil hanya disembunyikan di peta (state isiSembunyi di Peta.tsx); tidak ikut dikirim ke server.
+ */
 function IsiHasil({ isi, isiSembunyi, onIsi }: PropsLayerLahan) {
     const { t } = useBahasa();
     const wadah = useRef<HTMLDetailsElement | null>(null);

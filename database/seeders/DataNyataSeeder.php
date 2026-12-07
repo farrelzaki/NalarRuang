@@ -12,9 +12,31 @@ use RuntimeException;
  * php artisan db:seed --class=DataNyataSeeder
  *
  * Sumber dan cara membuat ulang tiap berkas: README di folder data masing-masing.
+ *
+ * [DATA] PERAN DALAM SISTEM
+ * - Menimpa/menambah isi tabel `wilayah` dan `fitur_peta` dengan data nyata: PM2.5 satelit + penduduk per kelurahan
+ *   (layer Kualitas Udara, FR-03), zona RDTR DKI 2022 (Detail Lokasi FR-08 & Uji Lahan FR-23), proyek Mesin Waktu
+ *   (FR-03/FR-04), genangan BNPB 2020 & bahaya banjir InaRISK (layer Historis & Risiko), area non-hunian, hiburan,
+ *   fasilitas harian (persona Family/Wellness/Driver, [SUBPREF]), halte & rute bus Bodetabek (Mobilitas & Transit),
+ *   dan gazetteer (saran lokasi Commute Simulator).
+ * - Di akhir memanggil DemoPetaSeeder::hitungMetrikWilayah() supaya metrik pencarian (FR-06) memakai data terbaru.
+ *
+ * [ALUR] run(): udaraDanPenduduk() -> zonasi() -> perbaiki geometri zonasi -> mesinWaktu() -> genangan() -> banjirTampil()
+ *   -> nonHunian() -> hiburan() -> fasilitas() -> halteBodetabek() -> ruteBodetabek() -> gazetteer() -> perbaiki geometri,
+ *   hitung luas RTH, ANALYZE -> hitungMetrikWilayah().
+ *
+ * DAFTAR ISI (Ctrl+F):
+ * - [BAGIAN] Kelas kualitas udara (logika murni, dites) : PORSI_KELAS, BATAS_BERBAHAYA, batasKelas(), kategoriUdara()
+ * - [BAGIAN] Impor per sumber data                     : udaraDanPenduduk(), zonasi(), mesinWaktu(), genangan(), banjirTampil(),
+ *                                                         nonHunian(), fasilitas(), hiburan(), halteBodetabek(), ruteBodetabek(), gazetteer()
+ * - [BAGIAN] Pembantu baca/tulis                       : sisip(), geojson(), csv()
+ *
+ * Pola umum tiap fungsi impor: hapus dulu baris lama milik sumber itu (idempoten), lalu sisip() massal.
  */
 class DataNyataSeeder extends Seeder
 {
+    // ===== [BAGIAN] Kelas kualitas udara (logika murni, dites) =====
+
     /**
      * Kelas udara RELATIF antarkelurahan (keputusan tim 27 Okt 2026): seluruh Jabodetabek di atas baku mutu
      * 15 µg/m³ (PP 22/2021), jadi ambang mutlak membuat hampir semua kawasan "tidak sehat" dan skor Zen tidak
@@ -24,6 +46,7 @@ class DataNyataSeeder extends Seeder
      */
     public const PORSI_KELAS = ['sehat' => 0.4, 'kurang_sehat' => 0.8];
 
+    /** [RUMUS] PM2.5 rata-rata tahunan (µg/m³) di atas nilai ini selalu "berbahaya", tanpa melihat peringkat relatif. */
     public const BATAS_BERBAHAYA = 55.0;
 
     /** Kegiatan hiburan OSM yang dihitung sebagai tempat aktivitas Social & Vibe (kolam renang pribadi tidak). */
@@ -35,8 +58,13 @@ class DataNyataSeeder extends Seeder
     /** Jenis tempat gazetteer yang berguna sebagai saran lokasi (jalan kecil tidak). */
     private const GAZETTEER_JALAN = ['highway=primary', 'highway=secondary', 'highway=tertiary', 'highway=trunk'];
 
+    /**
+     * Jalankan semua impor data nyata secara berurutan (urutan penting: lihat [ALUR] di kepala berkas).
+     * Efek samping: menulis ke `wilayah` dan `fitur_peta`; tabel listing_perumahan tidak disentuh.
+     */
     public function run(): void
     {
+        // Batas memori PHP dilepas: berkas data besar (GeoJSON .gz zonasi RDTR, fasilitas, rute; CSV gazetteer) dibaca utuh di memori.
         ini_set('memory_limit', '-1');
 
         $this->udaraDanPenduduk();
@@ -44,6 +72,7 @@ class DataNyataSeeder extends Seeder
         // Poligon RDTR ada yang bersilangan sendiri; perbaiki agar ST_Intersects andal.
         DB::statement("UPDATE fitur_peta SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3) WHERE layer_id = 'zonasi' AND NOT ST_IsValid(geom)");
         DB::statement("DELETE FROM fitur_peta WHERE layer_id = 'zonasi' AND ST_IsEmpty(geom)");
+        // ANALYZE memperbarui statistik tabel agar perencana query PostgreSQL memilih indeks GIST setelah impor besar.
         DB::statement('ANALYZE fitur_peta');
         $this->mesinWaktu();
         $this->genangan();
@@ -55,8 +84,10 @@ class DataNyataSeeder extends Seeder
         $this->ruteBodetabek();
         $this->gazetteer();
 
+        // [POSTGIS] Perbaiki semua geometri tidak valid; ST_Dimension + 1 mengembalikan tipe asal (titik/garis/poligon).
         DB::statement("UPDATE fitur_peta SET geom = ST_CollectionExtract(ST_MakeValid(geom), ST_Dimension(geom) + 1) WHERE NOT ST_IsValid(geom)");
         // Luas RTH untuk syarat Zen (taman >= 1.000 m²); dihitung sekali di sini.
+        // [POSTGIS] ST_Area(geom::geography) memberi luas dalam m² (bukan derajat²) karena dihitung di elipsoid.
         DB::statement("UPDATE fitur_peta SET atribut = atribut || jsonb_build_object('luas_m2', round(ST_Area(geom::geography))) WHERE jenis = 'rth'");
         DB::statement('ANALYZE fitur_peta');
         DB::statement('ANALYZE wilayah');
@@ -66,6 +97,9 @@ class DataNyataSeeder extends Seeder
     /**
      * Batas PM2.5 tiap kelas relatif dari sebaran nilai seluruh kelurahan. Logika murni, dites di DataNyataTest.
      *
+     * [RUMUS] [FR-03] Persentil: urutkan naik, batas kelas = nilai ke-ceil(n x porsi) (indeks mulai 1).
+     * Contoh 10 kelurahan: batas 'sehat' = nilai ke-4 (40%), batas 'kurang_sehat' = nilai ke-8 (80%).
+     *
      * @param  list<float>  $semua
      * @return array<string, float> kelas => PM2.5 tertinggi yang masih masuk kelas itu
      */
@@ -74,6 +108,7 @@ class DataNyataSeeder extends Seeder
         sort($semua);
         $n = count($semua);
         $batas = [];
+        // Urutan PORSI_KELAS penting: sehat dulu, lalu kurang_sehat (dipakai berurutan oleh kategoriUdara()).
         foreach (self::PORSI_KELAS as $kelas => $porsi) {
             $batas[$kelas] = $semua[max(0, (int) ceil($n * $porsi) - 1)];
         }
@@ -83,6 +118,8 @@ class DataNyataSeeder extends Seeder
 
     /**
      * Kategori kualitas_udara dari PM2.5 tahunan dan batas kelas relatif.
+     * [RUMUS] null -> null (belum diketahui); > BATAS_BERBAHAYA -> 'berbahaya'; <= batas sehat -> 'sehat';
+     * <= batas kurang_sehat -> 'kurang_sehat'; selain itu 'tidak_sehat'. Kategori ini dibaca skor persona Zen.
      *
      * @param  array<string, float>  $batas  hasil batasKelas()
      */
@@ -103,6 +140,13 @@ class DataNyataSeeder extends Seeder
         return 'tidak_sehat';
     }
 
+    // ===== [BAGIAN] Impor per sumber data =====
+
+    /**
+     * [DATA] [FR-03] Layer Kualitas Udara: PM2.5 satelit 2024 (SatPM, CC BY 4.0) dan estimasi penduduk 2025 (WorldPop)
+     * per kelurahan, digabung ke `wilayah` lewat kode Kemendagri (`atribut->>'kode_kemendagri'`).
+     * Mengisi kolom kualitas_udara (kategori relatif) serta atribut pm25, penduduk, kepadatan.
+     */
     private function udaraDanPenduduk(): void
     {
         $udara = $this->csv('data/udara/pm25_satelit_2024_kelurahan.csv');
@@ -115,6 +159,7 @@ class DataNyataSeeder extends Seeder
         DB::statement("UPDATE wilayah SET kualitas_udara = NULL, atribut = atribut - 'kualitas_udara'");
 
         $batas = self::batasKelas(array_map(fn ($r) => (float) $r['pm25_2024_ugm3'], $udara));
+        // Pembaruan massal 300 kelurahan per perintah: UPDATE ... FROM (VALUES ...) jauh lebih cepat daripada satu UPDATE per baris.
         foreach (array_chunk($udara, 300) as $potongan) {
             $baris = [];
             $nilai = [];
@@ -142,12 +187,21 @@ class DataNyataSeeder extends Seeder
     /**
      * Zonasi RDTR DKI 2022 (Pergub 31/2022): disimpan di layer tersendiri "zonasi" yang tidak disajikan utuh
      * (67 ribu poligon); dipakai Detail Lokasi dan Uji Lahan.
+     *
+     * [DATA] [FR-08] [FR-23] Dibaca InspectController (zona di titik) dan LahanController (KDB/KLB/KDH lahan, diurai
+     * KapasitasLahan::intensitas()). Isi query di bawah (komentar di PHP, bukan di dalam SQL):
+     * - kdb/klb/kdh disimpan sebagai angka hanya bila teksnya angka murni (regex ^[0-9]+(\.[0-9]+)?$);
+     * - bila KDB/KLB bukan angka murni (teks bertingkat menurut luas persil), teks aslinya disimpan di kdb_teks/klb_teks
+     *   (teks kosong atau "null" tidak disimpan; KDH tidak punya versi teks);
+     * - fitur tanpa geometri atau dengan koordinat kosong dilewati;
+     * - [POSTGIS] geometri dari GeoJSON langsung dibuat di PostgreSQL dengan SRID 4326.
      */
     private function zonasi(): void
     {
         DB::table('fitur_peta')->where('layer_id', 'zonasi')->delete();
         // Satu berkas RDTR bisa 85 MB JSON (sekitar 1 GB bila di-decode PHP), melebihi memori dyno Heroku.
         // Maka JSON dikirim utuh sebagai teks dan dipecah oleh PostgreSQL.
+        // jsonb_array_elements memecah 'features' menjadi baris; satu INSERT ... SELECT per berkas .geojson.gz.
         foreach (glob(base_path('data/geojson/rdtr_dki_2022/zonasi_*.geojson.gz')) as $berkas) {
             $isi = (string) gzdecode((string) file_get_contents($berkas));
             DB::insert(<<<'SQL'
@@ -171,6 +225,7 @@ class DataNyataSeeder extends Seeder
                 WHERE jsonb_typeof(f->'geometry') = 'object'
                   AND jsonb_array_length(coalesce(f->'geometry'->'coordinates', '[]'::jsonb)) > 0
             SQL, ['isi' => $isi]);
+            // Lepas teks puluhan MB sebelum berkas berikutnya dibaca, agar memori tidak menumpuk.
             unset($isi);
         }
     }
@@ -180,6 +235,9 @@ class DataNyataSeeder extends Seeder
      * Proyek Mesin Waktu. proyek.geojson: kurasi tim, tahun dari berita resmi, garis OSM.
      * proyek_jutpi3.geojson: fase jaringan JUTPI3 2045 (garis ModaHub, tahun dari proyek.csv atau video rujukan,
      * 2045 bila belum ada tahun); dibuat oleh data/scripts/gabung_jutpi3.py.
+     *
+     * [DATA] [FR-03] [FR-04] Layer Mesin Waktu: kolom `tahun` (target operasi) dipakai timeline slider untuk menampilkan
+     * proyek sampai tahun terpilih. Kolom `sumber` menuliskan asal geometri dan asal tahun (berita resmi / JUTPI3).
      */
     private function mesinWaktu(): void
     {
@@ -199,6 +257,8 @@ class DataNyataSeeder extends Seeder
             $p = $f['properties'];
             $situs = parse_url((string) ($p['sumber'] ?? ''), PHP_URL_HOST);
             $situs = $situs ? preg_replace('/^www\./', '', $situs) : 'berita';
+            // Asal tahun: fitur JUTPI3 yang tahunnya bukan dari proyek.csv ditandai "video JUTPI3" atau "rencana JUTPI3 2045";
+            // selain itu nama situs berita + tanggal sumber.
             $jutpi = str_contains((string) ($p['geometri'] ?? ''), 'JUTPI3');
             $asalTahun = $jutpi && ($p['asal_tahun'] ?? '') !== 'proyek.csv (berita resmi)'
                 ? ($p['asal_tahun'] === 'video JUTPI3' ? 'video JUTPI3 (youtu.be/DNarc_hZMXY)' : 'rencana JUTPI3 2045')
@@ -223,7 +283,10 @@ class DataNyataSeeder extends Seeder
         }, array_values($fitur)));
     }
 
-    /** Genangan banjir 1 Januari 2020 (BNPB): kejadian nyata, pelengkap indeks bahaya InaRISK. */
+    /**
+     * Genangan banjir 1 Januari 2020 (BNPB): kejadian nyata, pelengkap indeks bahaya InaRISK.
+     * [DATA] [FR-03] Masuk layer 'historis_risiko' dengan jenis 'genangan'; porsinya per kelurahan dihitung hitungMetrikWilayah().
+     */
     private function genangan(): void
     {
         DB::table('fitur_peta')->where('jenis', 'genangan')->delete();
@@ -240,6 +303,7 @@ class DataNyataSeeder extends Seeder
         }
         // Peta genangan BNPB berasal dari raster sehingga tepinya kotak-kotak; dihaluskan (Chaikin, 2 putaran) agar
         // tampil lebih alami (evaluasi tim 29 Nov 2026). Perubahan luasnya kecil, cakupan tetap sama.
+        // [POSTGIS] Dipisah per tipe geometri: MultiPolygon dijaga tetap MultiPolygon (dibungkus ST_Multi), Polygon tetap Polygon.
         DB::statement("UPDATE fitur_peta SET geom = ST_Multi(ST_ChaikinSmoothing(geom, 2)) WHERE jenis = 'genangan' AND GeometryType(geom) = 'MULTIPOLYGON'");
         DB::statement("UPDATE fitur_peta SET geom = ST_ChaikinSmoothing(geom, 2) WHERE jenis = 'genangan' AND GeometryType(geom) = 'POLYGON'");
     }
@@ -248,9 +312,13 @@ class DataNyataSeeder extends Seeder
      * Bahaya banjir InaRISK dipisah dua (keputusan tim 30 Okt 2026):
      * - poligon perhitungan (jenis 'banjir', kelas resmi InaRISK) dipindah ke layer 'banjir_hitung' yang tidak disajikan;
      * - poligon tampilan (jenis 'banjir_tampil') hanya indeks >= 0,50, tiga tingkat kepekatan.
+     *
+     * [DATA] [FR-03] Alasannya: poligon perhitungan terlalu rinci untuk digambar, sedangkan skor/porsi_banjir tetap memakai
+     * kelas resmi. Berkas tampilan dibuat data/scripts/banjir_tampilan.py.
      */
     private function banjirTampil(): void
     {
+        // Poligon perhitungan dipindah layer (bukan dihapus) supaya hitungMetrikWilayah() dan Detail Lokasi tetap bisa memakainya.
         DB::table('fitur_peta')->where('jenis', 'banjir')->update(['layer_id' => 'banjir_hitung']);
         DB::table('fitur_peta')->where('jenis', 'banjir_tampil')->delete();
         $label = [1 => '0,50–0,60', 2 => '0,61–0,80', 3 => '0,81–1,00'];
@@ -268,7 +336,10 @@ class DataNyataSeeder extends Seeder
         ], $this->geojson(base_path('data/geojson/banjir_tampilan/inarisk_tampil.geojson.gz'))));
     }
 
-    /** Area bukan hunian (bandara, badan jalan tol, makam, militer, perairan): dipakai Detail Lokasi, tidak disajikan sebagai layer. */
+    /**
+     * Area bukan hunian (bandara, badan jalan tol, makam, militer, perairan): dipakai Detail Lokasi, tidak disajikan sebagai layer.
+     * [DATA] [FR-08] InspectController mengecek titik yang diklik terhadap layer 'non_hunian' (ST_Intersects).
+     */
     private function nonHunian(): void
     {
         DB::table('fitur_peta')->where('layer_id', 'non_hunian')->delete();
@@ -286,11 +357,14 @@ class DataNyataSeeder extends Seeder
     /**
      * Fasilitas harian OSM untuk persona Family dan Wellness serta SPBU untuk Driver (fase 6, data/scripts/tarik_fasilitas.py).
      * Tidak tampil sebagai layer peta; `jenis` = kategori agar kueri jarak memakai indeks.
+     *
+     * [DATA] [SUBPREF] [FR-09] Nilai `jenis` (mis. 'spbu') dicocokkan dengan syarat SQL di PersonaScoring::SUB.
      */
     private function fasilitas(): void
     {
         DB::table('fitur_peta')->where('layer_id', 'fasilitas')->delete();
         $berkas = base_path('data/geojson/fasilitas/fasilitas.geojson.gz');
+        // Berkas opsional: tanpa berkas ini seeding tetap jalan, subpreferensi fasilitas saja yang kosong.
         if (! is_file($berkas)) {
             return;
         }
@@ -305,8 +379,13 @@ class DataNyataSeeder extends Seeder
         ], $this->geojson($berkas)));
     }
 
+    /**
+     * [DATA] [FR-03] Tempat hiburan OSM (bioskop, teater, dst. menurut HIBURAN) ditambahkan sebagai POI layer Ekosistem Mikro
+     * untuk persona Social & Vibe, dengan kategori "Hiburan: <label>". Fitur tanpa nama atau jenis lain dibuang.
+     */
     private function hiburan(): void
     {
+        // Hapus hanya POI hiburan dari impor sebelumnya (kategori berawalan "Hiburan"), POI demo lain tetap.
         DB::table('fitur_peta')->where('jenis', 'poi')->where('atribut->kategori', 'like', 'Hiburan%')->delete();
         $fitur = array_filter(
             $this->geojson(base_path('data/geojson/osm_tambahan/hiburan.geojson.gz')),
@@ -323,7 +402,10 @@ class DataNyataSeeder extends Seeder
         ], array_values($fitur)));
     }
 
-    /** Halte Trans Tangerang (Tayo) dan Bus Bekasi Keren; halte Biskita sudah ada di data demo. */
+    /**
+     * Halte Trans Tangerang (Tayo) dan Bus Bekasi Keren; halte Biskita sudah ada di data demo.
+     * [DATA] [FR-03] Layer Mobilitas & Transit; atribut moda = 'bus' dipakai subpreferensi Commuter "halte bus Bodetabek".
+     */
     private function halteBodetabek(): void
     {
         $fitur = array_filter(
@@ -350,7 +432,10 @@ class DataNyataSeeder extends Seeder
         'Bus Bekasi Keren' => '#65a30d',
     ];
 
-    /** Rute Biskita Trans Pakuan, Trans Tangerang Tayo, dan Bus Bekasi Keren (T-046), dari Opentransum. */
+    /**
+     * Rute Biskita Trans Pakuan, Trans Tangerang Tayo, dan Bus Bekasi Keren (T-046), dari Opentransum.
+     * [DATA] [FR-03] Garis rute jenis 'bus' di layer Mobilitas; operator di luar WARNA_BUS dibuang. Atribut kosong tidak disimpan.
+     */
     private function ruteBodetabek(): void
     {
         $fitur = array_filter(
@@ -377,10 +462,14 @@ class DataNyataSeeder extends Seeder
         ], array_values($fitur)));
     }
 
-    /** Nama tempat dan jalan utama OSM untuk saran lokasi Commute Simulator (layer tersendiri, tidak disajikan). */
+    /**
+     * Nama tempat dan jalan utama OSM untuk saran lokasi Commute Simulator (layer tersendiri, tidak disajikan).
+     * [DATA] [FR-10] Dibaca LokasiController (saran lokasi pin A/B). Disimpan sebagai titik dari kolom lon/lat CSV.
+     */
     private function gazetteer(): void
     {
         DB::table('fitur_peta')->where('layer_id', 'gazetteer')->delete();
+        // Saring: buang baris tanpa nama dan jalan kecil; jalan hanya kelas di GAZETTEER_JALAN, tempat non-jalan semua masuk.
         $baris = array_filter(
             $this->csv('data/geojson/osm_tambahan/gazetteer.csv'),
             fn ($r) => $r['nama'] !== '' && (! str_starts_with($r['jenis'], 'highway=') || in_array($r['jenis'], self::GAZETTEER_JALAN, true)),
@@ -396,8 +485,13 @@ class DataNyataSeeder extends Seeder
         ], array_values($baris)));
     }
 
+    // ===== [BAGIAN] Pembantu baca/tulis =====
+
     /**
      * Sisip banyak baris sekaligus (500 per perintah).
+     * Satu INSERT multi-VALUES per 500 fitur dalam satu transaksi: cepat dan semua-atau-tidak-sama-sekali.
+     * [POSTGIS] Geometri GeoJSON diubah di server dengan ST_SetSRID(ST_GeomFromGeoJSON(?), 4326); semua nilai lewat
+     * parameter terikat (?), bukan disambung ke SQL.
      *
      * @param  list<array{layer_id: string, jenis: string, nama: ?string, atribut: array, tahun: ?int, sumber: ?string, geometry: array}>  $fitur
      */
@@ -418,7 +512,11 @@ class DataNyataSeeder extends Seeder
         });
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * Baca berkas GeoJSON (boleh terkompresi .gz) dan kembalikan `features`; berkas rusak menghentikan seeding.
+     *
+     * @return list<array<string, mixed>>
+     */
     private function geojson(string $berkas): array
     {
         $isi = (string) file_get_contents($berkas);
@@ -433,7 +531,12 @@ class DataNyataSeeder extends Seeder
         return $data['features'];
     }
 
-    /** @return list<array<string, string>> */
+    /**
+     * Baca CSV berkepala (path relatif akar proyek) menjadi daftar baris asosiatif kolom => nilai.
+     * Baris yang jumlah kolomnya tidak sama dengan kepala dilewati diam-diam.
+     *
+     * @return list<array<string, string>>
+     */
     private function csv(string $relatif): array
     {
         $h = fopen(base_path($relatif), 'r');

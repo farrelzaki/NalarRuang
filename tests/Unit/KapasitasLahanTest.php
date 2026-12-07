@@ -1,5 +1,12 @@
 <?php
 
+/**
+ * Tes unit App\Services\KapasitasLahan: rumus kapasitas lahan Uji Lahan [FR-23] [RUMUS].
+ * Mencakup parsing intensitas KDB/KLB RDTR DKI 2022, asumsi (dijepit ke rentang), kapasitas rumah tapak, kos,
+ * apartemen, rumah pribadi, parkir, akses (gerbang/pintu), target jumlah unit, dan ringkasan pelanggaran.
+ * Dipakai LahanController (POST /api/lahan). Logika murni, tanpa basis data. Satuan luas m2, panjang m.
+ */
+
 namespace Tests\Unit;
 
 use App\Services\KapasitasLahan;
@@ -21,6 +28,7 @@ class KapasitasLahanTest extends TestCase
         $this->k = new KapasitasLahan();
     }
 
+    /** intensitas(): angka tunggal, koma desimal Indonesia, dan spasi diterima; 'null'/kosong -> null. */
     public function test_intensitas_angka_tunggal_termasuk_koma_desimal(): void
     {
         $this->assertSame(55.0, KapasitasLahan::intensitas('55', 500));
@@ -31,6 +39,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertNull(KapasitasLahan::intensitas('', 500));
     }
 
+    /** Teks KLB bertingkat RDTR: nilai dipilih sesuai rentang luas persil (LP). */
     public function test_intensitas_bertingkat_memilih_tingkat_sesuai_luas_persil(): void
     {
         $this->assertSame(1.2, KapasitasLahan::intensitas(self::KLB_R, 45));
@@ -41,6 +50,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0.6, KapasitasLahan::intensitas(self::KLB_R, 5000));
     }
 
+    /** Argumen alternatif 2 mengambil nilai 'Alternatif 2' (bangunan vertikal). */
     public function test_intensitas_bertingkat_alternatif_dua_untuk_bangunan_vertikal(): void
     {
         $this->assertSame(3.2, KapasitasLahan::intensitas(self::KLB_R, 90, 2));
@@ -49,12 +59,14 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(90.0, KapasitasLahan::intensitas(self::KDB_R, 90, 1));
     }
 
+    /** [CADANGAN] Luas di bawah tingkat terkecil memakai tingkat pertama yang tersedia. */
     public function test_intensitas_lahan_lebih_kecil_dari_tingkat_terkecil_memakai_tingkat_pertama(): void
     {
         $this->assertSame(0.6, KapasitasLahan::intensitas(self::KLB_R_BESAR, 100));
         $this->assertSame(2.0, KapasitasLahan::intensitas(self::KLB_R_BESAR, 100, 2));
     }
 
+    /** tingkat(): mengurai 5 rentang LP berurutan (min, max, nilai alternatif 1 dan 2). */
     public function test_tingkat_terurut_dan_lengkap(): void
     {
         $t = KapasitasLahan::tingkat(self::KLB_R);
@@ -64,6 +76,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame([1 => 1.2, 2 => 3.6], $t[0]['nilai']);
     }
 
+    /** asumsi(): nilai di luar rentang dijepit, kunci tak dikenal dibuang, kosong -> BAWAAN. */
     public function test_asumsi_dijepit_ke_rentang_dan_kunci_asing_dibuang(): void
     {
         $a = $this->k->asumsi('kos', ['luas_kamar' => 2, 'rasio_motor' => 9, 'lantai' => '3', 'jahat' => 1]);
@@ -76,6 +89,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(KapasitasLahan::BAWAAN['rumah'], $b);
     }
 
+    /** Rumah tapak 1 ha, 72 kavling 90 m2: luas tapak, lantai, porsi jalan/fasum, kepadatan per ha. */
     public function test_rumah_tapak_menghitung_turunan_dari_jumlah_kavling(): void
     {
         $asumsi = $this->k->asumsi('rumah', []);
@@ -92,6 +106,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(72.0, $r['kepadatan_per_ha']);
     }
 
+    /** [CADANGAN] Rumah tanpa data zona memakai asumsi KDB 60% dan KLB 1,2 -> 2 lantai. */
     public function test_rumah_tanpa_zona_memakai_asumsi_dua_lantai(): void
     {
         $r = $this->k->rumah(10000, 70, $this->k->asumsi('rumah', []), null, null);
@@ -101,6 +116,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(108.0, $r['luas_bangunan_per_unit_m2']);
     }
 
+    /** Kos 500 m2: tapak dari KDB, lantai dari KLB, jumlah kamar = luas lantai x efisiensi 0,75 / 12 m2. */
     public function test_kos_contoh_lahan_500_m2(): void
     {
         $asumsi = $this->k->asumsi('kos', []);
@@ -114,6 +130,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame('kamar', $r['satuan']);
     }
 
+    /** Tapak dibatasi area di dalam sempadan bila lebih kecil dari KDB; lantai dibatasi LANTAI_MAKS kos. */
     public function test_tapak_dibatasi_sempadan_bila_lebih_kecil_dari_kdb(): void
     {
         $r = $this->k->bangunan('kos', 500, 200, $this->k->asumsi('kos', []), 60.0, 1.8);
@@ -122,6 +139,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(800.0, $r['luas_lantai_m2']);
     }
 
+    /** Lantai pilihan pengguna dijepit ke lantai_maks dari KLB; lantai lebih sedikit tetap dihormati. */
     public function test_lantai_pilihan_pengguna_tidak_melebihi_batas(): void
     {
         $r = $this->k->bangunan('apartemen', 5000, 4000, $this->k->asumsi('apartemen', ['lantai' => 60]), 40.0, 1.6);
@@ -135,6 +153,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(4000.0, $r2['luas_lantai_m2']);
     }
 
+    /** KDB/KLB nol (zona tanpa intensitas) -> 0 unit, 0 lantai. */
     public function test_zona_tanpa_intensitas_menghasilkan_nol(): void
     {
         $r = $this->k->bangunan('kos', 500, 400, $this->k->asumsi('kos', []), 0.0, 0.0);
@@ -142,6 +161,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0, $r['lantai']);
     }
 
+    /** Porsi studio/1BR/2BR, luas rata-rata unit, lebar unit; porsi > 100% dipangkas agar 1BR tidak negatif. */
     public function test_porsi_tipe_apartemen_dan_luas_rata_rata(): void
     {
         $a = $this->k->asumsi('apartemen', []);
@@ -156,12 +176,14 @@ class KapasitasLahanTest extends TestCase
         $this->assertEqualsWithDelta(0.0, $this->k->porsiTipe($b)['1br'], 1e-9);
     }
 
+    /** tebalGedung(): unit + koridor + unit (apartemen 18 m, kos 9,5 m). */
     public function test_tebal_gedung_koridor_tengah(): void
     {
         $this->assertSame(18.0, KapasitasLahan::tebalGedung('apartemen')); // 8 + 2 + 8
         $this->assertSame(9.5, KapasitasLahan::tebalGedung('kos'));        // 4 + 1,5 + 4
     }
 
+    /** sebarTipe(): jumlah tiap tipe sesuai porsi dan tersebar (tidak 3 petak berturut-turut sama). */
     public function test_sebar_tipe_merata_sesuai_porsi(): void
     {
         $urut = KapasitasLahan::sebarTipe(10, ['studio' => 0.3, '1br' => 0.5, '2br' => 0.2]);
@@ -175,6 +197,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(['kamar', 'kamar'], KapasitasLahan::sebarTipe(2, ['kamar' => 1, 'x' => 0]));
     }
 
+    /** porsiLingkar(): bagian cincin gedung yang dipakai dibatasi luas KDB. */
     public function test_porsi_lingkar_dibatasi_kdb(): void
     {
         $this->assertSame(1.0, KapasitasLahan::porsiLingkar(10000, 60, 4000));   // KDB 6000 m² > cincin
@@ -182,6 +205,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0.0, KapasitasLahan::porsiLingkar(10000, 60, 0));
     }
 
+    /** gedung(): jumlah unit = unit per lantai x lantai, komposisi tipe, dan kebutuhan parkir. */
     public function test_gedung_unit_per_lantai_kali_lantai_dan_parkir(): void
     {
         $a = $this->k->asumsi('apartemen', []);
@@ -203,6 +227,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0, $kosong['jumlah']);
     }
 
+    /** faktorSkala(): rasio pengecilan tapak (maks 1, 0 bila tapak 0). */
     public function test_faktor_skala_tapak(): void
     {
         $this->assertSame(0.5, KapasitasLahan::faktorSkala(400, 100));
@@ -210,6 +235,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0.0, KapasitasLahan::faktorSkala(0, 100));
     }
 
+    /** [CADANGAN] polaSah(): pola tata letak tidak dikenal/null jatuh ke pola bawaan tipe. */
     public function test_pola_tidak_dikenal_jatuh_ke_bawaan(): void
     {
         $this->assertSame('wrap', KapasitasLahan::polaSah('apartemen', 'wrap'));
@@ -218,6 +244,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame('koridor', KapasitasLahan::polaSah('kos', 'koridor'));
     }
 
+    /** Kos parkir motor, apartemen parkir mobil, rumah tanpa parkir; rasio kebutuhan dan ukuran slot. */
     public function test_parkir_motor_untuk_kos_mobil_untuk_apartemen(): void
     {
         $this->assertSame('motor', KapasitasLahan::jenisParkir('kos'));
@@ -229,6 +256,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(2.5, KapasitasLahan::ukuranSlot('mobil')['lebar']);
     }
 
+    /** lantaiParkir(): lantai gedung parkir = ceil(butuh/muat per lantai), tidak lebih tinggi dari gedung hunian. */
     public function test_lantai_gedung_parkir(): void
     {
         $this->assertSame(3, KapasitasLahan::lantaiParkir(250, 100, 10));
@@ -237,6 +265,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0, KapasitasLahan::lantaiParkir(50, 0, 10));
     }
 
+    /** sisiTower(): sisi tower persegi dibatasi KDB, tapak maksimum, dan luas lahan. */
     public function test_sisi_tower_dibatasi_kdb_tapak_maks_dan_lahan(): void
     {
         // 10.000 m2, KDB 40 %: 90 % x 4.000 = 3.600, dibatasi 1.600 -> sisi 40 m.
@@ -246,6 +275,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(0.0, KapasitasLahan::sisiTower(1000, 0, 500));
     }
 
+    /** ringkasan(): KDB/KLB/KDH terpakai, tinggi gedung, dan daftar pelanggaran (kdb, kdh, parkir). */
     public function test_ringkasan_menandai_pelanggaran(): void
     {
         $r = KapasitasLahan::ringkasan('apartemen', 10000, 5000, 30000, 500, 6, 40, 4.0, 10.0, ['butuh' => 100, 'muat' => 60]);
@@ -259,6 +289,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame([], $aman['pelanggaran']);
     }
 
+    /** Akses: rumah hanya gerbang, kos/apartemen boleh pintu; lebar akses bawaan per tipe. */
     public function test_akses_gerbang_dan_pintu(): void
     {
         $this->assertTrue(KapasitasLahan::aksesBerlaku('rumah', 'gerbang'));
@@ -270,6 +301,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(6.0, KapasitasLahan::lebarAkses('apartemen', []));
     }
 
+    /** sisiTerdekat(): sisi kotak lahan (x0/x1/y0/y1) yang paling dekat ke titik gerbang. */
     public function test_sisi_terdekat_untuk_parkir_dekat_gerbang(): void
     {
         $this->assertSame('y0', KapasitasLahan::sisiTerdekat(50, 1, 0, 0, 100, 60));
@@ -278,6 +310,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame('x1', KapasitasLahan::sisiTerdekat(99, 30, 0, 0, 100, 60));
     }
 
+    /** lebarGerbang(): bawaan per tipe, input dijepit ke rentang minimum-maksimum. */
     public function test_lebar_gerbang_dijepit(): void
     {
         $this->assertSame(6.0, KapasitasLahan::lebarGerbang('apartemen', [], null));
@@ -286,6 +319,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(30.0, KapasitasLahan::lebarGerbang('rumah', [], 99));
     }
 
+    /** panjangGerbang(): kosong/0 -> 1 m, maksimum 300 m. */
     public function test_panjang_gerbang_dijepit_dengan_bawaan_1_m(): void
     {
         $this->assertSame(1.0, KapasitasLahan::panjangGerbang(null));
@@ -295,6 +329,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(300.0, KapasitasLahan::panjangGerbang(900));
     }
 
+    /** lebarPintu()/panjangPintu(): bawaan dan penjepitan ke rentang. */
     public function test_lebar_dan_kedalaman_pintu(): void
     {
         $this->assertSame(3.0, KapasitasLahan::lebarPintu(null));
@@ -306,6 +341,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(12.0, KapasitasLahan::panjangPintu('12'));
     }
 
+    /** langkahTarget() kos: pilih lantai paling sedikit yang mencapai target; tidak berubah bila sudah cukup. */
     public function test_target_kos_memakai_lantai_paling_sedikit_yang_cukup(): void
     {
         $asumsi = $this->k->asumsi('kos', []);
@@ -320,6 +356,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertFalse($lagi['ubah']);
     }
 
+    /** Lantai maksimum tak cukup -> kamar dikecilkan sampai batas bawah; ukuran dikunci -> hanya lantai. */
     public function test_target_kos_mengecilkan_kamar_bila_lantai_maksimum_tidak_cukup(): void
     {
         $asumsi = $this->k->asumsi('kos', []);
@@ -338,6 +375,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(12.0, (float) $kunci['asumsi']['luas_kamar']);
     }
 
+    /** Target apartemen besar -> komposisi bergeser ke studio, luas rata-rata turun tapi >= luas studio. */
     public function test_target_apartemen_menggeser_komposisi_ke_studio(): void
     {
         $asumsi = $this->k->asumsi('apartemen', []);
@@ -360,6 +398,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(1.0, (float) $mentok['asumsi']['porsi_studio']);
     }
 
+    /** lebarKavlingBerikut(): pencarian biseksi lebar kavling agar jumlah kavling mendekati target (batas 4-20 m). */
     public function test_lebar_kavling_berikut_mencari_dengan_batas(): void
     {
         // Mulai 6 m dengan 20 kavling, target 10: semua memenuhi (lo = 6), lebarkan sebanding (12 m).
@@ -395,6 +434,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertEqualsWithDelta(4.0, $nol, 0.01);
     }
 
+    /** skalaKomposisi(): skala komposisi tipe ke total tepat dengan pembulatan sisa terbesar. */
     public function test_skala_komposisi_memotong_sampai_tepat_total(): void
     {
         $k = ['studio' => 60, '1br' => 30, '2br' => 10];
@@ -407,6 +447,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame($k, KapasitasLahan::skalaKomposisi($k, 100));
     }
 
+    /** [RUMUS] slotMiring(): parkir miring (sudut 30-90 derajat) mengubah pitch, kedalaman, lebar lorong, dan geser. */
     public function test_slot_miring_menghitung_pitch_kedalaman_dan_lorong(): void
     {
         // 90 derajat = ukuran semula.
@@ -426,6 +467,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame($t, KapasitasLahan::slotMiring(2.5, 5.0, 6.0, 500));
     }
 
+    /** Asumsi parkir (sudut, padding, maks baris) dijepit dan hanya ada untuk kos/apartemen; urutan prioritas bawaan. */
     public function test_asumsi_parkir_dijepit_dan_hanya_untuk_kos_dan_apartemen(): void
     {
         $a = $this->k->asumsi('apartemen', ['sudut_parkir' => 10, 'padding_parkir' => 9, 'maks_baris' => 99.6]);
@@ -437,6 +479,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(['larangan' => 4, 'bangunan' => 3, 'parkir' => 2, 'kolam' => 2, 'taman' => 1], KapasitasLahan::PRIORITAS_BAWAAN);
     }
 
+    /** rumahPribadi(): rekomendasi luas dari KDB/KLB dan tapak maks 300 m2; luas diminta dipakai apa adanya, lantai 1-3. */
     public function test_rumah_pribadi_rekomendasi_dan_luas_yang_diminta(): void
     {
         // Lahan 400 m², KDB 60%, KLB 1,2: tapak rekomendasi min(240, 0,6 x 300, 300) = 180 m², 2 lantai = 360 (KLB membatasi 480).
@@ -455,6 +498,7 @@ class KapasitasLahanTest extends TestCase
         $this->assertSame(300.0, $d['tapak']);
     }
 
+    /** perkiraanKamar(): jumlah kamar tidur/mandi dari luas bangunan; asumsi pribadi dijepit. */
     public function test_perkiraan_kamar_rumah_pribadi(): void
     {
         $this->assertSame(['kamar_tidur' => 1, 'kamar_mandi' => 1], KapasitasLahan::perkiraanKamar(30));

@@ -1,4 +1,20 @@
-/** Simulator Rute (8.8, FR-10, FR-11, FR-16). Titik A/B dipilih di peta atau diketik (saran dari /api/lokasi). */
+/**
+ * Simulator Rute (8.8, FR-10, FR-11, FR-16). Titik A/B dipilih di peta atau diketik (saran dari /api/lokasi).
+ *
+ * Peran: panel kiri "Commute Simulator". Dibuka lewat tombol rute di SearchBar [FR-16], dirender Pages/Peta.tsx.
+ *
+ * [ALUR]
+ *   1. [FR-10] Pengguna mengisi titik A dan B: klik peta (onPilihDiPeta -> Peta.tsx menunggu klik berikutnya)
+ *      atau ketik nama tempat di KolomTitik (saran dari [API] GET /api/lokasi).
+ *   2. Setelah A & B ada, Peta.tsx memanggil api.rute DUA kali paralel (Promise.all): kendaraan mobil dan motor
+ *      -> [API] GET /api/commute -> CommuteController (Valhalla/OSRM + RuteTransit di server).
+ *   3. Respons CommuteResponse: `pribadi[]` (rute kendaraan, maks 3 alternatif) dan `publik[]` (transportasi umum).
+ *   4. [FR-11] Komponen ini menampilkan tiga kotak moda (waktu + biaya), daftar alternatif, opsi tol/ganjil-genap/BBM,
+ *      langkah perjalanan transit, dan rincian biaya. Garis rute di peta digambar oleh kode Map/ (bukan di sini).
+ *
+ * Isi berkas: SimulatorRute (utama), DaftarAlternatif, SaranJalanKaki, InfoGanjilGenap, DaftarLangkah,
+ * IsianBbm, IsianKonsumsiBbm, KolomTitik.
+ */
 import { useEffect, useState } from 'react';
 import type { CommuteResponse, LangkahRute, RutePribadi, RutePublik, SaranLokasi } from '@/types';
 import { api } from '@/lib/api';
@@ -6,9 +22,15 @@ import { teksServer, useBahasa } from '@/lib/bahasa';
 import { cx, rupiah, WARNA_LIN } from '@/lib/nalar';
 import { Ikon, Keadaan, Toggle } from './Dasar';
 
+/** Tiga moda yang dibandingkan: mobil, motor (kendaraan pribadi), transit (transportasi umum). */
 export type Moda = 'mobil' | 'motor' | 'transit';
+/** [FR-10] Pin A/B: koordinat WGS84 (lat/lng) + label teks; null bila belum diisi. */
 export type TitikRute = { lat: number; lng: number; label: string } | null;
 
+/**
+ * Props SimulatorRute. Semua state rute (titik, hasil, moda, opsi) dimiliki Pages/Peta.tsx;
+ * komponen ini hanya menampilkan dan memanggil callback. `menunggu` = titik mana yang sedang menunggu klik peta.
+ */
 type Props = {
     a: TitikRute;
     b: TitikRute;
@@ -41,6 +63,11 @@ type Props = {
     sederhana?: boolean;
 };
 
+/**
+ * [FR-10] [FR-11] [FR-16] Panel Simulator Rute.
+ * Menampilkan perbandingan waktu & biaya mobil/motor/transit untuk rute A -> B. Tidak memanggil /api/commute
+ * sendiri (dilakukan Peta.tsx); hanya KolomTitik di bawah yang memanggil api.lokasi untuk saran nama tempat.
+ */
 export function SimulatorRute({
     a,
     b,
@@ -66,25 +93,36 @@ export function SimulatorRute({
     onTutup,
     sederhana = false,
 }: Props) {
+    // [MODE-PEMULA] Opsi lanjutan (tol, ganjil-genap, BBM) selalu tampil di mode Pro; di Newbie dilipat sampai dibuka.
     const [opsiLanjutan, setOpsiLanjutan] = useState(false);
     const tampilLanjutan = !sederhana || opsiLanjutan;
     const { t, bahasa } = useBahasa();
     const kedua = !!(a && b);
     const isMotor = moda === 'motor';
+    // Pilih daftar rute sesuai moda: rute kendaraan pribadi dari respons motor atau mobil.
     const daftarPribadi = isMotor ? hasilMotor?.pribadi : hasilMobil?.pribadi;
+    // Rute transit sama untuk kedua permintaan, jadi ambil dari respons mobil; motor sebagai cadangan.
     const daftarPublik = hasilMobil?.publik ?? hasilMotor?.publik;
     const daftarAktif = moda === 'transit' ? daftarPublik : daftarPribadi;
+    // Rute alternatif yang sedang dipilih (indeks 0 = terbaik).
     const aktifPribadi = daftarPribadi?.[altIndex[moda] ?? 0];
     const aktifPublik = daftarPublik?.[altIndex.transit ?? 0];
+    // `lengkap` = A & B sudah ada DAN rute moda aktif tersedia; banyak bagian panel hanya tampil bila true.
     const lengkap = kedua && !!(moda === 'transit' ? aktifPublik : aktifPribadi);
 
+    // [FR-10] Satu baris isian titik (A atau B); `menunggu` menandai titik yang sedang menunggu klik di peta.
     const baris = (huruf: 'A' | 'B', titik: TitikRute, kunci: 'a' | 'b') => (
         <KolomTitik huruf={huruf} titik={titik} menunggu={menunggu === kunci} onPilihDiPeta={() => onPilihDiPeta(kunci)} onIsi={(x) => onIsiTitik(kunci, x)} />
     );
 
+    // [FR-11] Satu kotak moda (Mobil/Motor/Transit) berisi waktu tempuh (menit) dan biaya (Rupiah).
     const kotak = (kunci: Moda, ikon: string, label: string) => {
         // Kotak selalu menampilkan rute TERBAIK (indeks 0); alternatif dipilih lewat DaftarAlternatif di bawah.
         const m = (kunci === 'mobil' ? hasilMobil?.pribadi : kunci === 'motor' ? hasilMotor?.pribadi : daftarPublik)?.[0];
+        // Tiga keadaan kotak:
+        //   kosong = titik belum lengkap / masih memuat -> tampil "—" atau "…";
+        //   na     = sudah ada hasil tapi moda ini tidak punya rute (mis. tidak ada halte dekat) -> "Tidak tersedia";
+        //   selain itu -> waktu + biaya.
         const kosong = !kedua || (memuat && !m);
         const na = !kosong && !m;
         return (
@@ -122,11 +160,17 @@ export function SimulatorRute({
         );
     };
 
+    // Jarak di kepala panel: rute pribadi aktif, atau rute transit bila moda transit.
     const jarak = aktifPribadi?.jarak_km ?? aktifPublik?.jarak_km ?? 0;
+    // Transit: tampilkan langkah per langkah bila server mengirim `langkah`; bila tidak, cukup teks `rincian`.
     const langkah = lengkap && moda === 'transit' ? aktifPublik?.langkah : undefined;
     const rincian = lengkap && moda === 'transit' && aktifPublik && !langkah ? `${teksServer(aktifPublik.rincian)}. ` : '';
+    // [RUMUS] Estimasi liter BBM = jarak (km) / konsumsi (km per liter), 1 desimal.
+    // Konsumsi bawaan 12 km/L mobil, 40 km/L motor (diset Peta.tsx saat moda berganti; dapat diubah pengguna).
+    // Catatan: nilai ini hanya untuk teks estimasi di klien; biaya_bbm dihitung server dengan konstanta sendiri.
     const literDibutuhkan = jarak > 0 && konsumsiBbm > 0 ? (jarak / konsumsiBbm).toFixed(1) : '0';
 
+    // ===== [BAGIAN] Tampilan panel: kepala, titik A/B, kotak moda, alternatif, opsi, langkah, rincian biaya =====
     return (
         <section className="nr-route nr-float" aria-label={t('Simulator Rute', 'Route Simulator')}>
             <div className="nr-route__head">
@@ -159,6 +203,7 @@ export function SimulatorRute({
                 <DaftarAlternatif daftar={daftarAktif} terpilih={altIndex[moda] ?? 0} onPilih={(i) => onAltIndex(moda, i)} />
             )}
 
+            {/* [MODE-PEMULA] Tombol buka/tutup opsi lanjutan, hanya di mode Newbie (sederhana) untuk kendaraan pribadi */}
             {lengkap && sederhana && (moda === 'mobil' || moda === 'motor') && (
                 <button type="button" className="nr-route__lanjutan" aria-expanded={opsiLanjutan} onClick={() => setOpsiLanjutan((o) => !o)}>
                     <Ikon name="sliders-horizontal" size={13} />
@@ -182,14 +227,17 @@ export function SimulatorRute({
                 </div>
             )}
 
+            {/* Info ganjil-genap & saran jalan kaki selalu tampil (bukan opsi lanjutan); isian harga & konsumsi BBM termasuk lanjutan */}
             {lengkap && moda === 'mobil' && <InfoGanjilGenap gg={aktifPribadi?.ganjil_genap} />}
             {lengkap && moda === 'mobil' && <SaranJalanKaki alternatif={aktifPribadi?.jalan_kaki_alternatif} />}
             {lengkap && tampilLanjutan && (moda === 'mobil' || moda === 'motor') && <IsianBbm nilai={hargaBbm} onSimpan={onHargaBbm} />}
             {lengkap && tampilLanjutan && (moda === 'mobil' || moda === 'motor') && <IsianKonsumsiBbm nilai={konsumsiBbm} onSimpan={(val) => onUbahKonsumsiBbm?.(val)} />}
 
+            {/* Transit: langkah perjalanan (jalan kaki, ojol, naik, pindah) dan total tarif */}
             {langkah && <DaftarLangkah langkah={langkah} biayaOjol={aktifPublik?.biaya_ojol ?? 0} biayaTransum={aktifPublik?.biaya_transum} />}
             {memuat && <Keadaan kind="memuat" konteks="rute" />}
 
+            {/* [FR-11] Rincian biaya: BBM (+ tol khusus mobil) dari server, estimasi liter dari klien, catatan tanpa lalu lintas real-time */}
             {lengkap && (
                 <p className="nr-route__foot">
                     {rincian}
@@ -212,6 +260,8 @@ export function SimulatorRute({
         </section>
     );
 }
+
+// ===== [BAGIAN] Sub-komponen tampilan rute =====
 
 /** Daftar rute alternatif moda yang sedang aktif (maks 3, terurut dari terbaik), ala kartu rute Google Maps. */
 function DaftarAlternatif({ daftar, terpilih, onPilih }: { daftar: (RutePribadi | RutePublik)[]; terpilih: number; onPilih: (i: number) => void }) {
@@ -241,6 +291,7 @@ function DaftarAlternatif({ daftar, terpilih, onPilih }: { daftar: (RutePribadi 
 function SaranJalanKaki({ alternatif }: { alternatif?: { menit: number; meter: number } | null }) {
     const { t } = useBahasa();
     if (!alternatif) return null;
+    // Format jarak: < 1 km dibulatkan ke 10 m terdekat, selebihnya km 1 desimal.
     const jarak = alternatif.meter < 1000 ? `${Math.round(alternatif.meter / 10) * 10} m` : `${(alternatif.meter / 1000).toFixed(1)} km`;
     return (
         <p className="nr-route__gg" role="status">
@@ -262,6 +313,9 @@ function InfoGanjilGenap({ gg }: { gg?: { hindari: boolean; ruas: string[] } }) 
     const ruas = gg.ruas.join(', ');
     const jam = t('Berlaku Senin–Jumat 06.00–10.00 & 16.00–21.00 WIB, kecuali libur nasional.', 'Applies Mon–Fri 06:00–10:00 & 16:00–21:00, except public holidays.');
     let teks: string;
+    // Dua keadaan dari server (`ganjil_genap.hindari` = opsi "Hindari ruas ganjil-genap" aktif):
+    //   hindari = true  -> sebut ruas yang tetap tak terhindarkan, atau pesan aman bila daftar kosong;
+    //   hindari = false -> sebut ruas yang dilewati + jam berlaku; bila tak ada ruas, info tidak ditampilkan.
     if (gg.hindari) {
         teks = ruas
             ? t(`Ruas ganjil-genap yang tidak bisa dihindari: ${ruas}.`, `Odd-even roads that could not be avoided: ${ruas}.`)
@@ -283,10 +337,13 @@ function DaftarLangkah({ langkah, biayaOjol, biayaTransum }: { langkah: LangkahR
     const { t, bahasa } = useBahasa();
     const jarak = (m: number) =>
         m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: 1 })} km`;
+    // Server menulis titik akhir sebagai string 'tujuan'; diterjemahkan di sini.
     const tempat = (s: string) => (s === 'tujuan' ? t('tujuan', 'your destination') : s);
     return (
         <ol className="nr-langkah" aria-label={t('Langkah perjalanan', 'Journey steps')}>
             {langkah.map((l, i) => {
+                // Empat jenis langkah dari RuteTransit (server): 'jalan', 'ojol' (ojek online ke/dari halte),
+                // 'pindah' (transfer antarlin), dan 'naik' (KRL/MRT/LRT/TransJakarta; warna garis dari WARNA_LIN).
                 let ikon = 'footprints';
                 let warna = 'var(--ink-40)';
                 let judul: string;
@@ -321,6 +378,7 @@ function DaftarLangkah({ langkah, biayaOjol, biayaTransum }: { langkah: LangkahR
                     </li>
                 );
             })}
+            {/* [FR-11] Total tarif: tarif resmi transportasi umum, ditambah perkiraan ojol bila rute memakai ojek online */}
             {(biayaOjol > 0 || biayaTransum != null) && (
                 <li className="nr-langkah__biaya">
                     {biayaOjol > 0
@@ -332,11 +390,19 @@ function DaftarLangkah({ langkah, biayaOjol, biayaTransum }: { langkah: LangkahR
     );
 }
 
+// ===== [BAGIAN] Isian BBM & kolom titik A/B =====
+
+/**
+ * [FR-11] Isian harga BBM per liter (Rupiah). Disimpan saat input kehilangan fokus atau Enter.
+ * Nilai dipakai Peta.tsx untuk meminta ulang /api/commute (biaya_bbm dihitung server dari harga ini).
+ */
 function IsianBbm({ nilai, onSimpan }: { nilai: number; onSimpan: (rp: number) => void }) {
     const { t } = useBahasa();
     const [teks, setTeks] = useState(String(nilai));
     useEffect(() => setTeks(String(nilai)), [nilai]);
     const simpan = () => {
+        // Buang semua karakter non-angka (mis. titik ribuan), lalu validasi rentang wajar Rp5.000-30.000;
+        // di luar rentang -> teks dikembalikan ke nilai lama (tidak disimpan).
         const rp = Math.round(Number(teks.replace(/\D/g, '')));
         if (rp >= 5000 && rp <= 30000) onSimpan(rp);
         else setTeks(String(nilai));
@@ -358,6 +424,11 @@ function IsianBbm({ nilai, onSimpan }: { nilai: number; onSimpan: (rp: number) =
 
 }
 
+/**
+ * [FR-11] Isian konsumsi BBM (km per liter) untuk estimasi liter di klien (`literDibutuhkan`).
+ * Validasi 1-100 km/L; di luar itu dikembalikan ke nilai lama. Catatan: replace(/\D/g) membuang koma/titik,
+ * jadi desimal seperti "12,5" terbaca 125 lalu ditolak (> 100).
+ */
 function IsianKonsumsiBbm({ nilai, onSimpan }: { nilai: number; onSimpan: (kmLiter: number) => void }) {
     const { t } = useBahasa();
     const [teks, setTeks] = useState(String(nilai));
@@ -396,6 +467,9 @@ function KolomTitik({ huruf, titik, menunggu, onPilihDiPeta, onIsi }: {
     const [ketik, setKetik] = useState(false);
     const [saran, setSaran] = useState<SaranLokasi[]>([]);
 
+    // [API] GET /api/lokasi: saran nama tempat saat mengetik (min. 3 huruf), dengan debounce 300 ms.
+    // AbortController membatalkan permintaan lama saat teks berubah agar saran tidak tertukar urutannya.
+    // Galat jaringan diabaikan (saran cukup kosong).
     useEffect(() => {
         const q = teks.trim();
         if (!ketik || q.length < 3) {
@@ -410,6 +484,7 @@ function KolomTitik({ huruf, titik, menunggu, onPilihDiPeta, onIsi }: {
         };
     }, [teks, ketik]);
 
+    // Pilih saran -> isi titik A/B (lat/lng + label "nama, keterangan"), tutup mode ketik.
     const pilih = (s: SaranLokasi) => {
         onIsi({ lat: s.lat, lng: s.lng, label: `${s.nama}, ${s.keterangan}` });
         setKetik(false);

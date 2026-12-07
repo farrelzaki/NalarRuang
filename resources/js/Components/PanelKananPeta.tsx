@@ -1,4 +1,17 @@
-/** Panel Layer Spasial (8.9), Profil Persona (8.10), tombol merek (8.11), tombol LAYER/PERSONA (8.12), slider tahun (8.13), dan kontrol Isochrone (T-056). */
+/**
+ * Panel Layer Spasial (8.9), Profil Persona (8.10), tombol merek (8.11), tombol LAYER/PERSONA (8.12), slider tahun (8.13), dan kontrol Isochrone (T-056).
+ *
+ * Isi berkas (semua komponen tampilan; tidak memanggil API langsung):
+ *   - PanelLayer          [FR-03] [FR-20] daftar enam layer + saklar + legenda per layer (sub-fitur bisa disembunyikan).
+ *   - PanelProfilPersona  [FR-19] [SUBPREF] ubah persona sesi kapan saja + rincian subpreferensi (PilihSub).
+ *   - TombolMerek         [FR-18] tombol logo pembuka drawer menu.
+ *   - TombolLayerPersona  tombol kapsul "Layer" / "Persona" pembuka panel kanan.
+ *   - SliderTahun         [FR-04] slider tahun Mesin Waktu 2026–2045.
+ *   - PanelIsochrone      [FR-08] pilihan moda & durasi isochrone.
+ *
+ * Dipakai oleh Pages/Peta.tsx. [ALUR] Saklar layer -> onToggle(key) di Peta.tsx -> api.layer(k) -> GET /api/layers/{k}
+ * -> GeoJSON digambar oleh kode di Map/. Status 'loading' / 'error' per layer juga dikelola Peta.tsx.
+ */
 import type { LayerKey, Persona } from '@/types';
 import { useBahasa } from '@/lib/bahasa';
 import {
@@ -16,8 +29,15 @@ import type { SubPilihan } from '@/lib/nalar';
 import { PilihSub } from './PilihSub';
 import { Ikon, PanelKanan, SimbolPeta, Toggle, Wordmark } from './Dasar';
 
+// ===== [BAGIAN] Panel Layer Spasial [FR-03] [FR-20] =====
+
+/** Status muat satu layer: 'loading' (spinner), 'error' (saklar mati + tombol Coba lagi), undefined (siap). */
 export type StatusLayer = 'loading' | 'error' | undefined;
 
+/**
+ * Props PanelLayer: `aktif` (layer yang menyala), `status` (muat/galat), onToggle & onCobaLagi (ke Peta.tsx),
+ * `subMati` + onSubToggle (simbol legenda yang disembunyikan di peta, T-034).
+ */
 type PanelLayerProps = {
     aktif: Partial<Record<LayerKey, boolean>>;
     status: Partial<Record<LayerKey, StatusLayer>>;
@@ -29,12 +49,19 @@ type PanelLayerProps = {
     onTutup: () => void;
 };
 
+/**
+ * [FR-03] Panel enam layer tematik (daftar LAYERS di lib/nalar.ts).
+ * Tiap layer: saklar nyala/mati; saat menyala tampil legendanya [FR-20], saat mati tampil deskripsinya.
+ * Legenda yang punya entri SUBFITUR (dan layer berisi >1 simbol) menjadi checkbox untuk menyembunyikan
+ * sub-fitur itu saja di peta (mis. hanya KRL, tanpa halte).
+ */
 export function PanelLayer({ aktif, status, onToggle, onCobaLagi, subMati, onSubToggle, onTutup }: PanelLayerProps) {
     const { t } = useBahasa();
     return (
         <PanelKanan title={t('Layer Spasial', 'Spatial Layers')} onClose={onTutup}>
             {LAYERS.map((l) => {
                 const st = status[l.key];
+                // Layer yang gagal dimuat dianggap mati walau pengguna menyalakannya.
                 const nyala = !!aktif[l.key] && st !== 'error';
                 return (
                     <div key={l.key} className={cx('nr-layer', nyala && 'nr-layer--active')}>
@@ -55,6 +82,7 @@ export function PanelLayer({ aktif, status, onToggle, onCobaLagi, subMati, onSub
                             </span>
                         ) : nyala ? (
                             <div className={cx('nr-layer__legend', l.grid && 'nr-layer__legend--grid')}>
+                                {/* Legenda bisa dicentang (sembunyikan sub-fitur) hanya bila layer punya >1 simbol dan simbol itu terdaftar di SUBFITUR */}
                                 {l.legend.map(([simbol, teks]) =>
                                     l.legend.length > 1 && SUBFITUR[simbol] ? (
                                         <button
@@ -90,6 +118,13 @@ export function PanelLayer({ aktif, status, onToggle, onCobaLagi, subMati, onSub
     );
 }
 
+// ===== [BAGIAN] Panel Profil Persona [FR-19] dan tombol pembuka panel =====
+
+/**
+ * [FR-19] Panel "Profil Persona": centang/hapus persona sesi kapan saja; persona yang aktif
+ * menampilkan PilihSub ringkas [SUBPREF].
+ * [BR-6] onUbah/onUbahSub diteruskan ke Peta.tsx yang menyimpannya ke sessionStorage saja.
+ */
 export function PanelProfilPersona({ terpilih, onUbah, onTutup, sub, onUbahSub }: { terpilih: Persona[]; onUbah: (p: Persona) => void; onTutup: () => void; sub: SubPilihan; onUbahSub: (p: Persona, k: string[]) => void }) {
     const { t } = useBahasa();
     return (
@@ -110,6 +145,7 @@ export function PanelProfilPersona({ terpilih, onUbah, onTutup, sub, onUbahSub }
     );
 }
 
+/** [FR-18] Tombol logo NalarRuang; klik membuka DrawerMenu (MenuPersona.tsx). `data-tur` dipakai tur panduan. */
 export function TombolMerek({ terbuka, onKlik }: { terbuka: boolean; onKlik: () => void }) {
     const { t } = useBahasa();
     return (
@@ -120,8 +156,10 @@ export function TombolMerek({ terbuka, onKlik }: { terbuka: boolean; onKlik: () 
     );
 }
 
+/** Panel kanan yang sedang terbuka (null = tertutup). */
 export type PanelKananKey = 'layer' | 'persona' | null;
 
+/** Dua tombol kapsul "Layer" dan "Persona"; klik yang sama dua kali menutup panel (logika di Peta.tsx). */
 export function TombolLayerPersona({ terbuka, onKlik }: { terbuka: PanelKananKey; onKlik: (k: 'layer' | 'persona') => void }) {
     const tombol = (k: 'layer' | 'persona', ikon: string, label: string) => (
         <button type="button" data-tur={k} className="nr-capsbtn" aria-expanded={terbuka === k} aria-label={label} title={label} onClick={() => onKlik(k)}>
@@ -137,11 +175,22 @@ export function TombolLayerPersona({ terbuka, onKlik }: { terbuka: PanelKananKey
     );
 }
 
+// ===== [BAGIAN] Slider Mesin Waktu [FR-04] dan kontrol Isochrone [FR-08] =====
+
+/**
+ * [FR-04] Timeline slider Mesin Waktu. Mengubah `tahun` (state Peta.tsx) -> kode Map/ menyaring proyek infrastruktur
+ * (layer mesin_waktu): yang tampil = proyek dengan tahun <= tahun terpilih, ditambah proyek tanpa tahun.
+ * Peta.tsx memakai saringan yang sama untuk menghitung `proyekDiTahun` (dasar prop `kosong`).
+ * Props: tahun (nilai sekarang), onUbah, kosong (true bila tidak ada proyek di tahun terpilih -> tampil pesan).
+ * Catatan nama: `t` sudah dipakai sebagai variabel tahun di map tick, jadi fungsi terjemahan diberi alias `tr`.
+ */
 export function SliderTahun({ tahun, onUbah, kosong }: { tahun: number; onUbah: (t: number) => void; kosong?: boolean }) {
     const { t: tr } = useBahasa();
     // Sampai 2045: rencana JUTPI3 tanpa tahun resmi ditampilkan di ujung slider (keputusan tim 14 Nov 2026).
     const min = 2026;
     const max = 2045;
+    // [RUMUS] Posisi kenop/isian dalam persen: (tahun - min) / (max - min) * 100.
+    // <input type="range"> asli ditumpuk transparan di atas jalur buatan agar tetap bisa dipakai keyboard/pembaca layar.
     const pct = ((tahun - min) / (max - min)) * 100;
     return (
         <div className="nr-slider">
@@ -173,6 +222,7 @@ export function SliderTahun({ tahun, onUbah, kosong }: { tahun: number; onUbah: 
     );
 }
 
+/** Props PanelIsochrone: moda (pedestrian/bicycle/auto, lihat ISOCHRONE_MODES) dan durasi menit (ISOCHRONE_MINUTES = 5/10/15). */
 type PanelIsochroneProps = {
     mode: IsochroneMode;
     minutes: number;
@@ -181,6 +231,7 @@ type PanelIsochroneProps = {
     onUbahMinutes: (mnt: number) => void;
 };
 
+/** Ikon SVG kecil per moda isochrone: 'auto' = mobil, 'bicycle' = sepeda, selain itu = pejalan kaki. */
 function IkonModaIso({ mode }: { mode: IsochroneMode }) {
     if (mode === 'auto') {
         return (
@@ -212,6 +263,13 @@ function IkonModaIso({ mode }: { mode: IsochroneMode }) {
     );
 }
 
+/**
+ * [FR-08] Kontrol jangkauan isochrone (T-056): tombol moda perjalanan dan durasi menit.
+ * Nilainya dikirim lib/api.ts (api.titik) sebagai `mode` & `minutes` ke [API] GET /api/inspect,
+ * yang mengembalikan poligon isochrone di respons.
+ * Catatan: per pemeriksaan Grep, komponen ini saat ini tidak diimpor oleh berkas mana pun di resources/js.
+ * Kontrol isochrone yang benar-benar tampil di peta ada di BilahAlat.tsx (memakai ISOCHRONE_MODES/MINUTES yang sama).
+ */
 export function PanelIsochrone({ mode, minutes, memuat, onUbahMode, onUbahMinutes }: PanelIsochroneProps) {
     const { t } = useBahasa();
     return (

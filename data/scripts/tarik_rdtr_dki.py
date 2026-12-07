@@ -16,6 +16,17 @@ Layer ini tidak memuat data pribadi. Folder lain di server yang sama yang memint
 
 Butuh: Python 3 (pustaka standar). Jalankan dari akar repo:  python data/scripts/tarik_rdtr_dki.py
 Hasil unduhan mentah disimpan di storage/app/tarik/rdtr_dki/ sehingga jalan ulang tidak mengunduh lagi.
+
+[DATA] [FR-08] [FR-23] Peran dalam sistem: DataNyataSeeder::zonasi() memuat semua zonasi_*.geojson.gz ke
+fitur_peta (layer 'zonasi', tidak disajikan utuh di peta), dengan PostgreSQL sendiri yang memecah JSON-nya
+(hemat memori PHP). Poligon itu dibaca lewat ST_Intersects oleh InspectController (zona di Detail Lokasi) dan
+LahanController (zona, KDB/KLB untuk kapasitas Uji Lahan). Per pencarian kode, kegiatan_subzona.csv belum
+dibaca oleh app/ maupun database/.
+
+[ALUR] main(): hitung total -> halaman() per 2000 poligon (cache) -> saring zona BJ, bulatkan koordinat,
+ringkas kolom, dedup daftar kegiatan -> tulis per kota + kegiatan_subzona.csv + ringkasan.json.
+
+Isi berkas: ambil(), halaman(), bulatkan(), bersih(), main().
 """
 import csv
 import datetime
@@ -49,7 +60,9 @@ KEGIATAN = {'IZN_1': 'diizinkan', 'TBT_1': 'terbatas', 'BST_1': 'bersyarat', 'TB
 
 
 def ambil(params):
+    """[DATA] Panggil /query FeatureServer RDTR dengan `params`; kembalikan JSON. RuntimeError setelah 4 kali gagal."""
     url = LAYANAN + '/query?' + urllib.parse.urlencode(params)
+    # [CADANGAN] 4 percobaan dengan jeda 5, 10, 15, 20 detik.
     for coba in range(4):
         try:
             req = urllib.request.Request(url, headers={'User-Agent': UA})
@@ -62,10 +75,13 @@ def ambil(params):
 
 
 def halaman(offset):
+    """Satu halaman poligon (maks PER_HALAMAN) mulai `offset`, dalam GeoJSON EPSG:4326; di-cache per offset."""
     berkas = f'{CACHE}/hal_{offset:06d}.json'
     if os.path.exists(berkas):
         with open(berkas, encoding='utf-8') as f:
             return json.load(f)
+    # Paginasi ArcGIS: resultOffset + resultRecordCount, diurutkan OBJECTID supaya halaman tidak tumpang-tindih.
+    # outSR=4326 meminta server mengubah proyeksi ke WGS84 lon/lat.
     d = ambil({
         'where': '1=1', 'outFields': ','.join(list(KOLOM) + list(KEGIATAN)), 'orderByFields': 'OBJECTID',
         'resultOffset': offset, 'resultRecordCount': PER_HALAMAN, 'outSR': 4326, 'geometryPrecision': 6,
@@ -80,12 +96,14 @@ def halaman(offset):
 
 
 def bulatkan(c):
+    """Bulatkan koordinat bersarang (Polygon/MultiPolygon) ke DESIMAL angka di belakang koma, rekursif."""
     if isinstance(c, (int, float)):
         return round(c, DESIMAL)
     return [bulatkan(x) for x in c]
 
 
 def bersih(v):
+    """Ubah nilai kosong versi layanan ('', '-', '0', 'Tidak Ada') menjadi None; selain itu teks yang di-trim."""
     if v is None:
         return None
     v = str(v).strip()
@@ -93,11 +111,13 @@ def bersih(v):
 
 
 def main():
+    """[ALUR] Tarik seluruh poligon RDTR, ringkas kolomnya, lalu tulis berkas keluaran (lihat kepala berkas)."""
     os.makedirs(CACHE, exist_ok=True)
     os.makedirs(KELUAR, exist_ok=True)
     total = ambil({'where': '1=1', 'returnCountOnly': 'true', 'f': 'json'})['count']
     print(f'{total} poligon di layanan')
 
+    # id_kegiatan: kamus (kode_subzona, 4 daftar kegiatan) -> nomor; kombinasi yang sama hanya disimpan sekali.
     fitur, kegiatan, id_kegiatan, dibaca, dilewati = [], [], {}, 0, 0
     for offset in range(0, total, PER_HALAMAN):
         d = halaman(offset)
@@ -111,6 +131,7 @@ def main():
             geom = f.get('geometry')
             if geom:
                 geom = {'type': geom['type'], 'coordinates': bulatkan(geom['coordinates'])}
+            # Kunci dedup = sub-zona + daftar kegiatan; poligon cukup membawa nomor id_kegiatan-nya.
             kunci = (a.get('KODSZNTEXT'),) + tuple(bersih(a.get(k)) for k in KEGIATAN)
             if kunci not in id_kegiatan:
                 id_kegiatan[kunci] = len(kegiatan) + 1
@@ -122,12 +143,14 @@ def main():
             prop['id_kegiatan'] = id_kegiatan[kunci]
             fitur.append({'type': 'Feature', 'properties': prop, 'geometry': geom})
 
+    # Pengaman: jumlah yang dibaca (termasuk zona yang dilewati) harus sama dengan hitungan layanan.
     if dibaca != total:
         raise RuntimeError(f'jumlah tidak cocok: {dibaca} dari {total}')
 
     per_kota = {}
     for f in fitur:
         per_kota.setdefault(f['properties']['kota'] or 'Tanpa kota', []).append(f)
+    # Satu berkas gzip per kota agar ukurannya terkendali; nama berkas dari nama kota, mis. zonasi_jakarta_selatan.
     for kota, daftar in per_kota.items():
         nama = kota.lower().replace('kota ', '').replace('kabupaten ', 'kab_').replace('administrasi ', '').replace(' ', '_')
         with gzip.open(f'{KELUAR}/zonasi_{nama}.geojson.gz', 'wt', encoding='utf-8') as g:

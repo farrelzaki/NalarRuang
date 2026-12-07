@@ -14,6 +14,18 @@ padahal 25,6 km). Fitur pengganti membawa `menggantikan` = id proyek.csv, dan se
 Proyek tol tetap memakai garis OSM. Fase yang sudah beroperasi dilewati.
 
     python data/scripts/gabung_jutpi3.py
+
+[DATA] [FR-03] [FR-04] Layer Mesin Waktu + timeline slider: keluaran dibaca DataNyataSeeder::mesinWaktu(),
+yang membuang garis OSM proyek yang `menggantikan`-nya ada di sini, lalu menyisipkan semuanya ke fitur_peta
+(layer 'mesin_waktu', kolom tahun dipakai slider). Urutan kerja dengan skrip lain:
+tarik_proyek_osm.py (proyek.geojson) -> gabung_jutpi3.py (proyek_jutpi3.geojson) -> db:seed.
+
+Isi berkas:
+  jarak_m()          jarak dua titik (meter, pendekatan ekuirektangular)
+  proyeksi()         posisi titik di sepanjang garis (meter dari awal garis)
+  potong()           ambil potongan garis antara dua posisi
+  stasiun_rencana()  stasiun baru yang dilewati tiap fase
+  main()             baca masukan, bentuk fitur per fase video + lin tambahan, tulis keluaran
 """
 import csv
 import json
@@ -51,13 +63,24 @@ LIN_TAMBAHAN = {
 
 
 def jarak_m(a, b):
+    """[RUMUS] Jarak dua titik [lon, lat] dalam meter, pendekatan ekuirektangular.
+
+    1 derajat bujur = 111.320 m x cos(lintang tengah), 1 derajat lintang = 110.570 m. Galat kecil untuk
+    jarak beberapa km di lintang Jakarta (~6 derajat LS), cukup untuk memotong garis rencana.
+    """
     lat = math.radians((a[1] + b[1]) / 2)
     return math.hypot((b[0] - a[0]) * 111320 * math.cos(lat), (b[1] - a[1]) * 110570)
 
 
 def proyeksi(garis, titik):
-    """Jarak sepanjang garis (meter) dari titik terdekat pada garis ke awal garis."""
+    """Jarak sepanjang garis (meter) dari titik terdekat pada garis ke awal garis.
+
+    Nilai balik: tuple (jarak titik ke garis dalam meter, posisi sepanjang garis dalam meter).
+    Dipakai untuk mencari letak stasiun ujung fase di garis lin (lalu potong()) dan untuk menguji apakah
+    stasiun ModaHub benar-benar dilewati garis fase (stasiun_rencana()).
+    """
     terbaik, sepanjang, kumulatif = (float('inf'), 0.0), 0.0, 0.0
+    # Ubah derajat ke meter dengan faktor skala di lintang titik, supaya hitungan vektor di bawah bersatuan meter.
     lat = math.radians(titik[1])
     kx, ky = 111320 * math.cos(lat), 110570
     for a, b in zip(garis, garis[1:]):
@@ -65,6 +88,7 @@ def proyeksi(garis, titik):
         px, py = titik[0] * kx, titik[1] * ky
         dx, dy = bx - ax, by - ay
         L2 = dx * dx + dy * dy
+        # [RUMUS] Proyeksi titik ke ruas a-b: t = ((p-a).(b-a)) / |b-a|^2, dijepit ke [0, 1] agar tetap di ruas.
         t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
         d = math.hypot(ax + t * dx - px, ay + t * dy - py)
         if d < terbaik[0]:
@@ -81,6 +105,7 @@ def potong(garis, s0, s1):
     for a, b in zip(garis, garis[1:]):
         L = jarak_m(a, b)
         awal, akhir = kumulatif, kumulatif + L
+        # Ruas yang beririsan dengan [s0, s1]: ambil titik masuk p0 dan titik keluar p1 (interpolasi linear).
         if akhir >= s0 and awal <= s1 and L > 0:
             t0, t1 = max(0.0, (s0 - awal) / L), min(1.0, (s1 - awal) / L)
             p0 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0]
@@ -92,9 +117,10 @@ def potong(garis, s0, s1):
     return [[round(x, 6), round(y, 6)] for x, y in hasil]
 
 
+# Stasiun yang sudah beroperasi (keluaran tarik_data.py) untuk menyaring stasiun rencana yang sebenarnya sudah ada.
 STASIUN_ADA = DIR.parent / 'geojson' / 'demo' / 'fitur' / 'mobilitas.geojson'
-JARAK_KE_GARIS_M = 120
-JARAK_KE_STASIUN_ADA_M = 250
+JARAK_KE_GARIS_M = 120          # stasiun ModaHub dianggap dilewati fase bila <= 120 m dari garis fase
+JARAK_KE_STASIUN_ADA_M = 250    # dianggap sudah beroperasi bila <= 250 m dari stasiun bermoda sama
 
 
 def stasiun_rencana(garis_fase, stasiun):
@@ -121,6 +147,7 @@ def stasiun_rencana(garis_fase, stasiun):
                 continue
             kunci = s['properties']['stop_id']
             lama = hasil.get(kunci)
+            # Stasiun yang dilewati beberapa fase memakai tahun fase paling awal (saat stasiun itu pertama dibuka).
             if lama is None or p['tahun'] < lama['properties']['tahun']:
                 hasil[kunci] = {
                     'type': 'Feature',
@@ -137,6 +164,14 @@ def stasiun_rencana(garis_fase, stasiun):
 
 
 def main():
+    """[ALUR] Bangun proyek_jutpi3.geojson.
+
+    1. Pisahkan garis lin (satu per kode lin) dan titik stasiun dari jutpi3_modahub.geojson.
+    2. Untuk tiap fase di fase_video_jutpi3.csv yang belum beroperasi: potong garis lin antara dua stasiun
+       ujung, tentukan tahun (proyek.csv > video > 2045), tulis Feature LineString.
+    3. Tambahkan lin rencana ModaHub yang tidak ada di video (LIN_TAMBAHAN), utuh, tahun 2045.
+    4. Tambahkan titik stasiun_rencana lalu tulis berkas.
+    """
     data = json.loads((DIR / 'jutpi3_modahub.geojson').read_text(encoding='utf-8'))
     lin, stasiun = {}, []
     for f in data['features']:
@@ -149,6 +184,7 @@ def main():
             stasiun.append(f)
 
     def cari_stasiun(nama, kode):
+        """Koordinat stasiun bernama `nama` di lin `kode`: cocok persis dulu, lalu cocok awalan (mis. Dukuh Atas)."""
         nama = ALIAS.get(nama, nama) or nama
         calon = [s for s in stasiun if kode in s['properties']['lin']]
         persis = [s for s in calon if s['properties']['nama'].lower() == nama.lower()]
@@ -159,12 +195,19 @@ def main():
         return pilihan[0]['geometry']['coordinates']
 
     proyek = {r['id']: r for r in csv.DictReader((DIR / 'proyek.csv').open(encoding='utf-8'))}
+    # Id proyek yang sudah punya garis OSM di proyek.geojson: hanya inilah yang perlu ditandai `menggantikan`.
     punya_garis = {f['properties']['id'] for f in json.loads((DIR / 'proyek.geojson').read_text(encoding='utf-8'))['features'] if f['geometry']}
 
     keluar, laporan = [], []
 
     def tambah(urut, r, kode, dari, ke, id_proyek, nama):
+        """Tambahkan satu Feature fase ke `keluar`.
+
+        urut/r: nomor dan baris fase di CSV video; kode: kode lin ModaHub; dari/ke: stasiun ujung (None = lin utuh);
+        id_proyek: id di proyek.csv bila fase ini padanan proyek kurasi tim; nama: nama tampilan cadangan.
+        """
         props, garis = lin[kode]
+        # Potong garis lin di antara proyeksi dua stasiun ujung; tanpa ujung, pakai garis lin utuh.
         if dari and ke:
             s0, s1 = proyeksi(garis, cari_stasiun(dari, kode))[1], proyeksi(garis, cari_stasiun(ke, kode))[1]
             geom = potong(garis, s0, s1)
@@ -211,6 +254,7 @@ def main():
 
     for r in csv.DictReader((DIR / 'fase_video_jutpi3.csv').open(encoding='utf-8')):
         urut = int(r['urut'])
+        # Fase yang sudah beroperasi sudah tergambar di layer Mobilitas, jadi tidak masuk Mesin Waktu.
         if r['status_video'] == 'beroperasi':
             continue
         kode = r['padanan_modahub']

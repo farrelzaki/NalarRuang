@@ -14,6 +14,13 @@ data/penduduk/pembanding_jakarta_pusat.csv.
 
 Butuh: Python 3 + numpy, rasterio, shapely; pdftotext (poppler) untuk pembanding.
 Jalankan dari akar repo:  python data/scripts/penduduk_kelurahan.py
+
+[DATA] Peran dalam sistem: penduduk_2025_kelurahan.csv dibaca DataNyataSeeder::udaraDanPenduduk(), yang
+menempelkan `penduduk` dan `kepadatan` ke atribut tabel wilayah (dicocokkan lewat kode_kemendagri).
+Bergantung pada wilayah.geojson hasil tarik_data.py (batas desa BIG).
+
+Isi berkas: unduh() (unduh besar dengan berkas .part), hitung_worldpop() (zonal sum raster per kelurahan),
+pembanding() (parsing PDF DKB Jakarta Pusat), tulis() (CSV), main().
 """
 import csv
 import json
@@ -39,6 +46,7 @@ KELUAR = 'data/penduduk'
 
 
 def unduh(url, nama):
+    """Unduh `url` ke CACHE/nama sekali saja; ditulis ke .part dulu lalu di-rename agar unduhan putus tidak dianggap selesai."""
     os.makedirs(CACHE, exist_ok=True)
     berkas = f'{CACHE}/{nama}'
     if not os.path.exists(berkas):
@@ -51,22 +59,31 @@ def unduh(url, nama):
 
 
 def hitung_worldpop():
+    """[RUMUS] Zonal sum: jumlah penduduk WorldPop di dalam tiap poligon kelurahan, plus luas dan kepadatan.
+
+    Nilai balik: list dict (kode_kemendagri, nama, kecamatan, kota, penduduk_2025_est, luas_km2, kepadatan_per_km2).
+    """
     with open(WILAYAH, encoding='utf-8') as f:
         wilayah = json.load(f)['features']
     baris = []
     with rasterio.open(unduh(WORLDPOP, 'idn_pop_2025_CN_100m_R2025A_v1.tif')) as src:
         for fitur in wilayah:
             g = shape(fitur['geometry'])
+            # Baca hanya jendela raster selebar kotak batas kelurahan (raster se-Indonesia terlalu besar untuk dibaca utuh),
+            # dijepit ke batas raster agar tidak keluar indeks.
             win = from_bounds(*g.bounds, transform=src.transform).round_offsets().round_lengths()
             win = win.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
             data = src.read(1, window=win, masked=True)
             if data.size == 0:
                 total = 0.0
             else:
+                # geometry_mask: True untuk sel yang pusatnya DI LUAR poligon. Digabung dengan topeng nodata,
+                # lalu sisa sel (di dalam kelurahan) dijumlahkan.
                 tr = src.window_transform(win)
                 luar = geometry_mask([fitur['geometry']], out_shape=data.shape, transform=tr, invert=False)
                 total = float(np.ma.masked_array(data, mask=np.ma.getmaskarray(data) | luar).sum() or 0)
             pr = fitur['properties']
+            # [RUMUS] Luas derajat^2 -> km^2: x 111,32 km (bujur di ekuator) x 110,57 km (lintang) x cos(lintang pusat).
             luas_km2 = g.area * (111.32 * 110.57) * np.cos(np.radians(g.centroid.y))
             baris.append({'kode_kemendagri': (pr.get('atribut') or {}).get('kode_kemendagri'), 'nama': pr.get('nama'),
                           'kecamatan': pr.get('kecamatan'), 'kota': pr.get('kota'), 'penduduk_2025_est': round(total),
@@ -75,14 +92,22 @@ def hitung_worldpop():
 
 
 def pembanding(baris):
+    """Bandingkan estimasi WorldPop dengan angka resmi DKB Dukcapil Jakarta Pusat (uji kewajaran, bukan masukan aplikasi).
+
+    Nilai balik: list dict (kelurahan, dkb_s2_2024, worldpop_2025, rasio_worldpop_dkb).
+    """
+    # PDF -> teks berkolom (pdftotext -layout), lalu baca bagian tabel per kelurahan saja.
     teks = subprocess.run(['pdftotext', '-layout', unduh(DKB_JP, 'DKB_S2_2024_jakarta_pusat.pdf'), '-'],
                           capture_output=True, text=True).stdout
     resmi = {}
     bagian = teks[teks.find('PER-KELURAHAN'):]
     for line in bagian.splitlines():
+        # Baris tabel: nama kelurahan (huruf besar, opsional awalan "KEL.") lalu >= 2 spasi lalu deretan angka.
+        # Baris judul/subtotal (KEC..., JAKARTA..., TOTAL) dilewati.
         m = re.match(r'\s*(?:KEL\.\s*)?([A-Z][A-Z .\'-]+?)\s{2,}([\d.,\s]+)$', line)
         if not m or m.group(1).strip().startswith(('KEC', 'JAKARTA', 'KELURAHAN', 'TOTAL')):
             continue
+        # Pemisah ribuan (titik/koma) dibuang; baris dianggap sah bila memuat >= 12 kolom angka.
         angka = [int(x.replace(',', '').replace('.', '')) for x in m.group(2).split()]
         if len(angka) >= 12:
             resmi[m.group(1).strip().title()] = angka[-1]   # kolom terakhir: WNI + WNA, L+P

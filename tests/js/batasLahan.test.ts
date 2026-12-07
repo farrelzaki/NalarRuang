@@ -1,4 +1,9 @@
 // Tes logika murni batas ukuran lahan Uji Lahan. Jalankan: npm run test:js
+//
+// [FR-23] Menguji resources/js/lib/batasLahan.ts (dipakai Map/GambarLahan.ts, Map/ZonaLahan.ts, Pages/Peta.tsx):
+// batas luas lahan di klien (LUAS_MAKS_KLIEN), luas poligon dalam m2, penjepitan saat menyeret kotak/titik,
+// ukuran kotak awal, dan proyeksi titik ke ruas. [RUMUS] Lib menghitung luas dengan proyeksi ekuirektangular
+// (R_BUMI 6.371.008,8 m); helper kotak() di tes ini hanya memakai perkiraan 1 derajat lintang ~110,6 km, bujur ~111,3 km x cos(lat).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { batasiKotak, batasiTitik, bolehTambahTitik, luasM2, skalaKotakAwal, titikTerdekatRuas, LUAS_MAKS_KLIEN, PORSI_KOTAK_AWAL } from '../../resources/js/lib/batasLahan.ts';
@@ -13,6 +18,7 @@ const kotak = (setengahLat: number, setengahLng: number) => [
     { lat: LAT - setengahLat, lng: LNG - setengahLng },
 ];
 
+// Skenario: kotak +-100 x 100 m. Harapan: luasM2 kira-kira 10.000 m2.
 test('luasM2: kotak 100 m x 100 m kira-kira 10.000 m2', () => {
     const s = 0.0005 / 1.1057; // setengah sisi 50 m dalam derajat lintang
     const sLng = 0.0005 / (1.1132 * Math.cos((LAT * Math.PI) / 180));
@@ -22,6 +28,7 @@ test('luasM2: kotak 100 m x 100 m kira-kira 10.000 m2', () => {
     assert.equal(luasM2(kotak(s, sLng).slice(0, 2)), 0);
 });
 
+// Skenario: kotak lebih kecil dari LUAS_MAKS_KLIEN. Harapan: tidak diubah.
 test('batasiKotak: di bawah batas dibiarkan', () => {
     const tetap = { lat: LAT, lng: LNG };
     const tarik = { lat: LAT + 0.001, lng: LNG + 0.001 };
@@ -30,6 +37,7 @@ test('batasiKotak: di bawah batas dibiarkan', () => {
     assert.deepEqual(h.titik, tarik);
 });
 
+// Skenario: kotak melebihi batas. Harapan: dikecilkan tepat ke batas, rasio sisi tetap.
 test('batasiKotak: di atas batas berhenti tepat di batas dan rasio kotak tetap', () => {
     const tetap = { lat: LAT, lng: LNG };
     const tarik = { lat: LAT + 0.02, lng: LNG + 0.04 }; // jauh melewati 20 ha
@@ -41,6 +49,7 @@ test('batasiKotak: di atas batas berhenti tepat di batas dan rasio kotak tetap',
     assert.ok(Math.abs((h.titik.lng - tetap.lng) / (h.titik.lat - tetap.lat) - 2) < 1e-9);
 });
 
+// Skenario: titik sudut diseret. Harapan: geser kecil diterima, geser jauh berhenti di batas luas.
 test('batasiTitik: gerakan kecil lolos, gerakan jauh berhenti di batas', () => {
     const s = 0.003; // kotak sekitar 660 m x 665 m = 44 ha? lalu dikecilkan di bawah
     const poligon = kotak(0.0015, 0.0015); // sekitar 330 m x 330 m, 10,9 ha
@@ -55,6 +64,7 @@ test('batasiTitik: gerakan kecil lolos, gerakan jauh berhenti di batas', () => {
     assert.ok(luas > LUAS_MAKS_KLIEN * 0.98, `harus mendekati batas, luas ${luas}`);
 });
 
+// Skenario: poligon sudah di atas batas. Harapan: hanya gerakan yang mengecilkan yang diterima.
 test('batasiTitik: poligon yang sudah melebihi batas hanya boleh mengecil', () => {
     const besar = kotak(0.01, 0.01); // jauh di atas 20 ha
     const lebihBesar = batasiTitik(besar, 1, { lat: besar[1].lat + 0.005, lng: besar[1].lng + 0.005 });
@@ -64,6 +74,7 @@ test('batasiTitik: poligon yang sudah melebihi batas hanya boleh mengecil', () =
     assert.equal(lebihKecil.terbatas, false);
 });
 
+// Skenario: menambah titik sudut. Harapan: hanya boleh bila hasilnya tidak melebihi batas luas.
 test('bolehTambahTitik', () => {
     const tiga = kotak(0.0015, 0.0015).slice(0, 3);
     assert.equal(bolehTambahTitik(tiga, { lat: LAT - 0.0015, lng: LNG - 0.0015 }), true);
@@ -71,6 +82,7 @@ test('bolehTambahTitik', () => {
     assert.equal(bolehTambahTitik([], { lat: LAT, lng: LNG }), true);
 });
 
+// Skenario: kotak awal kecil vs besar. Harapan: kecil dibiarkan, besar dikecilkan ke PORSI_KOTAK_AWAL dari batas.
 test('skalaKotakAwal: kecil dibiarkan, besar dikecilkan ke porsi batas', () => {
     assert.equal(skalaKotakAwal(0.001, 0.001, LAT), 1);
     const setengah = 0.05; // kotak 11 km x 11 km
@@ -80,6 +92,7 @@ test('skalaKotakAwal: kecil dibiarkan, besar dikecilkan ke porsi batas', () => {
     assert.ok(Math.abs(luas - LUAS_MAKS_KLIEN * PORSI_KOTAK_AWAL) < 200, `luas ${luas}`);
 });
 
+// Skenario: titik di samping ruas dan di luar ujung. Harapan: proyeksi pada ruas, atau dijepit ke ujung.
 test('titikTerdekatRuas: proyeksi pada ruas dan ujung ruas', () => {
     const a = { x: 0, y: 0 };
     const b = { x: 10, y: 0 };
@@ -90,6 +103,7 @@ test('titikTerdekatRuas: proyeksi pada ruas dan ujung ruas', () => {
     assert.equal(titikTerdekatRuas({ x: 1, y: 1 }, a, a).jarak, Math.hypot(1, 1));
 });
 
+// Skenario: hapus/sisip titik poligon. Harapan: minimal 3 titik dipertahankan, urutan titik terjaga.
 test('hapusTitik dan sisipSetelah: minimal 3 titik, urutan terjaga', async () => {
     const { hapusTitik, sisipSetelah } = await import('../../resources/js/lib/batasLahan.ts');
     assert.deepEqual(hapusTitik(['a', 'b', 'c', 'd'], 1), ['a', 'c', 'd']);

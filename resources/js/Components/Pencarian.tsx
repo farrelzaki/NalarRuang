@@ -1,4 +1,19 @@
-/** Search bar (8.1) dan panel Top 3 / mode checkbox (8.2, FR-05, FR-06, FR-15). */
+/**
+ * Search bar (8.1) dan panel Top 3 / mode checkbox (8.2, FR-05, FR-06, FR-15).
+ *
+ * Isi berkas (komponen tampilan; pemanggilan API ada di Pages/Peta.tsx):
+ *   - SearchBar   [FR-05] [FR-16] bilah cari teks bebas + saklar mode + tombol filter, Simulator Rute, Uji Lahan.
+ *   - PanelTop3   [FR-06] tiga kawasan teratas + persen kecocokan.
+ *   - PanelLokasi [FR-05] daftar hasil pencarian nama tempat/daerah.
+ *   - PanelFilter [FR-15] mode checkbox: pilih kota dan persona, lalu cari.
+ *
+ * [ALUR] Ketik + Enter -> onCari(teks) -> Peta.tsx:
+ *   - mode 'rekomendasi' -> api.cari -> [API] GET /api/search -> QueryParser + PersonaScoring (server)
+ *     -> Top 3 -> PanelTop3 -> klik kartu -> fly-to [FR-07] + detail kawasan.
+ *   - mode 'lokasi'      -> api.lokasi -> [API] GET /api/lokasi -> PanelLokasi -> klik -> pin + DetailLokasi.
+ *   - mode 'rumah'       -> bukaListing(q): panel listing [FR-24]; data dari [API] GET /api/perumahan/cari?bbox=
+ *                           (sekali untuk bbox Jabodetabek), teks q menyaring daftar di klien.
+ */
 import { useState, type FormEvent } from 'react';
 import type { HasilSearch, Persona, SaranLokasi } from '@/types';
 import { teksServer, useBahasa } from '@/lib/bahasa';
@@ -8,6 +23,11 @@ import { Ikon, Keadaan } from './Dasar';
 /** Mode pencarian (T-060): 'lokasi' mencari tempat saja, 'rekomendasi' kawasan sesuai persona (Top 3), 'rumah' listing FR-24. */
 export type ModeCari = 'lokasi' | 'rekomendasi' | 'rumah';
 
+/**
+ * Props SearchBar: mode/onMode (saklar Tempat/Persona/Rumah), nilai/onUbah (teks terkendali), onCari (submit),
+ * commute/onToggleCommute ([FR-16] buka Simulator Rute), filterTerbuka/onToggleFilter ([FR-15] panel checkbox),
+ * lahan/onToggleLahan ([FR-23] Uji Lahan), memuat (ikon cari berganti spinner).
+ */
 type SearchBarProps = {
     mode: ModeCari;
     onMode: (m: ModeCari) => void;
@@ -29,10 +49,13 @@ type SearchBarProps = {
  */
 export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute, onToggleCommute, filterTerbuka, onToggleFilter, lahan, onToggleLahan }: SearchBarProps) {
     const { t } = useBahasa();
+    // [ALUR] Submit form (Enter): cegah reload halaman, abaikan teks kosong, kirim teks yang sudah di-trim ke Peta.tsx.
     const kirim = (e: FormEvent) => {
         e.preventDefault();
         if (nilai.trim()) onCari(nilai.trim());
     };
+    // Placeholder berbeda per mode; lebar kolom input = panjang placeholder/teks (+1) dalam satuan `ch` agar tidak terpotong.
+    // Kolom dinonaktifkan selama Simulator Rute terbuka (commute = true), karena titik A/B diisi di panel rute.
     const placeholder =
         mode === 'lokasi' ? t('Cari nama tempat atau daerah...', 'Search a place or area...') : mode === 'rumah' ? t('Cari rumah dijual atau disewa...', 'Find homes for sale or rent...') : t('Cari kawasan ideal untukmu...', 'Find areas that suit you...');
     return (
@@ -100,6 +123,7 @@ export function SearchBar({ mode, onMode, nilai, onUbah, onCari, memuat, commute
     );
 }
 
+/** Props PanelTop3; penjelasan tiap prop ada di docblock PanelTop3. */
 type Top3Props = {
     personaLabel: string;
     hasil: HasilSearch[] | null;
@@ -109,6 +133,13 @@ type Top3Props = {
     onPilih: (i: number) => void;
 };
 
+/**
+ * [FR-06] Panel Top 3 rekomendasi.
+ * Props: hasil (HasilSearch[] dari GET /api/search; urutan peringkat sudah ditentukan server),
+ * personaLabel (nama persona untuk subjudul), aktif (indeks kartu terpilih), onPilih(i) -> Peta.tsx
+ * melakukan fly-to [FR-07] ke kawasan dan membuka detailnya. pesan = pesan server bila hasil kosong.
+ * Tiga keadaan: memuat (skeleton), kosong (Keadaan "kosong"), atau daftar kartu.
+ */
 export function PanelTop3({ personaLabel, hasil, memuat, pesan, aktif, onPilih }: Top3Props) {
     const { t } = useBahasa();
     return (
@@ -139,6 +170,7 @@ export function PanelTop3({ personaLabel, hasil, memuat, pesan, aktif, onPilih }
                                 <span className="nr-top3__type">{teksServer(r.tipe_kawasan)}</span>
                             </span>
                             <span className="nr-top3__match">
+                                {/* [FR-06] Persen kecocokan dari server; di bawah 50% diberi gaya redup (nr-top3__pct--low). */}
                                 <span className={cx('nr-top3__pct', r.match < 50 && 'nr-top3__pct--low')}>{r.match}%</span>
                                 <span className="nr-top3__lbl">Match</span>
                             </span>
@@ -150,6 +182,7 @@ export function PanelTop3({ personaLabel, hasil, memuat, pesan, aktif, onPilih }
     );
 }
 
+/** Props PanelLokasi: hasil (null = belum mencari), memuat, pesan server bila kosong, onPilih(saran). */
 type LokasiProps = {
     hasil: SaranLokasi[] | null;
     memuat: boolean;
@@ -157,9 +190,13 @@ type LokasiProps = {
     onPilih: (s: SaranLokasi) => void;
 };
 
-/** Hasil pencarian lokasi (T-060): daftar tempat/daerah yang cocok; memilih salah satu menaruh pin dan membuka detailnya. */
+/**
+ * Hasil pencarian lokasi (T-060): daftar tempat/daerah yang cocok; memilih salah satu menaruh pin dan membuka detailnya.
+ * [FR-05] Data dari [API] GET /api/lokasi (api.lokasi di Peta.tsx). Jenis hasil: wilayah, stasiun, halte, poi.
+ */
 export function PanelLokasi({ hasil, memuat, pesan, onPilih }: LokasiProps) {
     const { t } = useBahasa();
+    // Label jenis hasil; untuk 'wilayah' yang ditampilkan langsung keterangannya (kecamatan/kota) dari server.
     const jenis = { wilayah: t('Kelurahan', 'Area'), stasiun: t('Stasiun', 'Station'), halte: t('Halte', 'Stop'), poi: t('Tempat', 'Place') };
     return (
         <section className="nr-top3 nr-float" aria-label={t('Hasil pencarian lokasi', 'Location search results')}>
@@ -190,18 +227,25 @@ export function PanelLokasi({ hasil, memuat, pesan, onPilih }: LokasiProps) {
     );
 }
 
+// Pilihan kota untuk mode checkbox (cakupan Jabodetabek). Dikirim ke /api/search sebagai kota[].
 const KOTA = ['Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi'];
 
+/** Props PanelFilter: personaSesi (bawaan centang persona) dan onCari(kota[], persona[]). */
 type FilterProps = {
     personaSesi: Persona[];
     onCari: (kota: string[], persona: Persona[]) => void;
 };
 
-/** Mode checkbox (FR-15). Pilihan persona di sini hanya untuk pencarian ini (BR 12). */
+/**
+ * Mode checkbox (FR-15). Pilihan persona di sini hanya untuk pencarian ini (BR 12).
+ * [FR-15] State kota & persona lokal komponen (tidak mengubah persona sesi). Bawaan kota: Bogor + Depok;
+ * bawaan persona: salinan persona sesi. Tombol "Cari" -> onCari(kota, persona) -> Peta.tsx -> GET /api/search.
+ */
 export function PanelFilter({ personaSesi, onCari }: FilterProps) {
     const { t } = useBahasa();
     const [kota, setKota] = useState<string[]>(['Bogor', 'Depok']);
     const [persona, setPersona] = useState<Persona[]>(personaSesi);
+    // Helper generik: tambahkan v ke daftar bila belum ada, hapus bila sudah ada (toggle checkbox).
     const balik = <T,>(daftar: T[], v: T) => (daftar.includes(v) ? daftar.filter((x) => x !== v) : [...daftar, v]);
     return (
         <section className="nr-top3 nr-float" aria-label={t('Pilih kota dan persona', 'Choose city and persona')}>
@@ -228,6 +272,7 @@ export function PanelFilter({ personaSesi, onCari }: FilterProps) {
                         );
                     })}
                 </div>
+                {/* "Pakai persona sesi" mengembalikan centang ke persona sesi; tombol Cari nonaktif bila tidak ada persona dicentang */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <button type="button" className="nr-linkcaps" onClick={() => setPersona(personaSesi)}>
                         {t('Pakai persona sesi', 'Use session persona')}

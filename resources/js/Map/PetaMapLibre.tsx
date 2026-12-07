@@ -4,6 +4,31 @@
  *
  * Catatan skala: zoom MapLibre = zoom Leaflet − 1 (ubin 512 px), jadi ambang zoom di sini satu lebih kecil.
  * Urutan gambar dijaga dengan layer "slot" kosong: poligon < garis < titik < stasiun < seleksi < rute.
+ *
+ * Peran dalam sistem: mesin peta UTAMA (WebGL). Komponen React lain tidak menyentuh `maplibregl`; semua lewat props.
+ * Kebutuhan yang dipenuhi di sini:
+ *   [FR-01] basemap OpenFreeMap Positron, pan/zoom, batas peta Jabodetabek
+ *   [FR-02] topeng redup di luar wilayah Top 3 (highlight/dim)
+ *   [FR-03] menggambar enam layer data dari /api/layers (+ RDTR)
+ *   [FR-04] filter tahun slider Mesin Waktu
+ *   [FR-06] wilayah Top 3 + nomor peringkat, klik memilih rekomendasi
+ *   [FR-07] pindah kamera ke wilayah/titik (props terbangKe)
+ *   [FR-08] popup fitur -> "Lihat detail", pin titik, poligon isochrone
+ *   [FR-10] [FR-11] titik A/B dan gambar rute Commute Simulator
+ *   [FR-23] ekstrusi 3D hasil Uji Lahan, [FR-24] pin listing rumah
+ * [ALUR] Pages/Peta.tsx -> PetaPilihan -> PetaMapLibre(props). Data sudah diambil Peta.tsx lewat lib/api.ts;
+ *        komponen ini hanya menggambar dan memanggil balik onKlikPeta / onPilihTop3 / onLihatDetail / onPilihListing.
+ * [CADANGAN] Bila CDN/gaya gagal atau waktu habis, `onGagal` dipanggil dan PetaPilihan beralih ke Leaflet.
+ *
+ * Daftar isi (cari dengan Find):
+ *   ===== [BAGIAN] Konstanta, slot, font =====
+ *   ===== [BAGIAN] Data: properti gaya =====
+ *   ===== [BAGIAN] Definisi layer per kunci =====
+ *   ===== [BAGIAN] Geometri bantu =====
+ *   ===== [BAGIAN] Ikon & penanda =====
+ *   ===== [BAGIAN] Mode kamera 2D/Miring/3D =====
+ *   ===== [BAGIAN] Komponen PetaMapLibre =====
+ *   ===== [BAGIAN] Layer seleksi & rute =====
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Feature, FeatureCollection, Geometry, LineString, MultiLineString, Polygon, Position } from 'geojson';
@@ -14,15 +39,21 @@ import { htmlPinListing, isiPopup, popupHtml, ponsel, tr, warnaEkosistem } from 
 import { GAYA_PETA, muatMapLibre, type MapLibreGL } from './maplibre';
 import type { ModeKamera, PropsPeta, TitikPeta } from './PetaExplorer';
 
+// ===== [BAGIAN] Konstanta, slot, font =====
+
+/** Props sama dengan PetaExplorer + onGagal: dipanggil dengan alasan teks saat MapLibre tidak bisa dipakai. */
 type Props = PropsPeta & { onGagal?: (alasan: string) => void };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Apa = any;
 
+// Koordinat MapLibre berurutan [lng, lat] (seperti GeoJSON). Pusat awal sama dengan Leaflet (-6.43, 106.81).
 const PUSAT: [number, number] = [106.81, -6.43];
 const ZOOM_AWAL = 12;
+// [FR-01] Kotak batas [barat-daya, timur-laut] dalam derajat WGS84: pengguna tidak bisa menggeser peta keluar Jabodetabek+.
 const BATAS_PETA: [[number, number], [number, number]] = [[106.15, -6.85], [107.35, -5.85]];
 
+// Layer "slot" = layer background tak terlihat sebagai penanda urutan; layer data disisipkan sebelum slot berikutnya.
 const SLOT = ['poligon', 'garis', 'titik', 'stasiun', 'seleksi', 'rute', 'atas'] as const;
 type Slot = (typeof SLOT)[number];
 const idSlot = (s: Slot) => `nr-slot-${s}`;
@@ -32,6 +63,7 @@ const sebelum = (s: Slot) => idSlot(SLOT[SLOT.indexOf(s) + 1] ?? 'atas');
 /** Font label diambil dari gaya peta dasar, agar pasti tersedia di server glyph OpenFreeMap. */
 let FONT: string[] = ['Noto Sans Regular'];
 
+/** Memilih font label dari layer gaya peta dasar; utamakan varian tebal (bold), bila tidak ada pakai font pertama. */
 function fontDariGaya(m: Apa): string[] {
     const daftar: string[][] = [];
     for (const l of m.getStyle()?.layers ?? []) {
@@ -44,19 +76,24 @@ const NAVY = '#0f1b3d';
 const BIRU_RUTE_MOBIL = '#2563eb';
 
 
+// Salinan props.modeRute di tingkat modul agar handler event peta (dibuat sekali) selalu membaca nilai terbaru.
 let modeRuteAktif = false;
 
+/** Ruang kosong saat fitBounds: desktop menyisakan 392 px di kiri untuk panel; ponsel menyisakan ~55% tinggi layar di bawah. */
 function padding(): { top: number; bottom: number; left: number; right: number } {
     return ponsel()
         ? { top: 120, left: 16, right: 16, bottom: Math.round(window.innerHeight * 0.55) + 16 }
         : { top: 80, left: 392, right: 80, bottom: 90 };
 }
 
+// Id sumber GeoJSON per kunci layer, mis. 'nr-src-mobilitas'; kunciDariSumber membalikkannya untuk isi popup.
 const idSumber = (k: string) => `nr-src-${k}`;
 const kunciDariSumber = (s: string) => s.replace(/^nr-src-/, '');
 
 /* ---------------- Data: properti gaya dihitung sekali di JS ---------------- */
+// ===== [BAGIAN] Data: properti gaya =====
 
+/** Salin FeatureCollection, buang fitur tanpa geometri, dan tambahkan properti gaya hasil `tambah(f)` ke tiap fitur. */
 function denganProperti(fc: FeatureCollection, tambah: (f: Feature) => Record<string, unknown>): FeatureCollection {
     return {
         type: 'FeatureCollection',
@@ -66,6 +103,10 @@ function denganProperti(fc: FeatureCollection, tambah: (f: Feature) => Record<st
     };
 }
 
+/**
+ * [FR-03] Menghitung warna/opasitas tiap fitur di JS (fungsi gaya.ts) lalu menyimpannya sebagai properti `_warna`, `_isi`,
+ * `_garis`, `_tebal`. Layer MapLibre cukup membaca ['get', '_warna'], sehingga warna Leaflet dan MapLibre identik.
+ */
 function siapkanData(k: LayerKey, fc: FeatureCollection): FeatureCollection {
     const p = (f: Feature) => (f.properties ?? {}) as Record<string, any>;
     switch (k) {
@@ -97,12 +138,20 @@ function siapkanData(k: LayerKey, fc: FeatureCollection): FeatureCollection {
 }
 
 /* ---------------- Definisi layer per kunci ---------------- */
+// ===== [BAGIAN] Definisi layer per kunci =====
 
+/** Satu layer MapLibre: slot urutan gambar, apakah bisa diklik (popup), dan spesifikasi gaya MapLibre. */
 type DefLayer = { slot: Slot; interaktif: boolean; spec: Record<string, unknown> };
 
+// Ekspresi filter MapLibre: properti `jenis` sama dengan satu nilai, atau termasuk daftar nilai.
 const jenis = (...j: string[]) => (j.length === 1 ? ['==', ['get', 'jenis'], j[0]] : ['in', ['get', 'jenis'], ['literal', j]]);
 const poligon = ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false];
 
+/**
+ * [FR-03] Daftar layer MapLibre untuk satu kunci layer data. Satu sumber GeoJSON bisa digambar beberapa layer
+ * (mis. mobilitas: ganjil-genap, BRT, bus, rel, KRL, halte, tol, stasiun) yang dipisah dengan filter `jenis`.
+ * `minzoom` = ambang zoom MapLibre (satu lebih kecil dari ambang Leaflet) agar titik padat tidak tampil saat zoom jauh.
+ */
 function definisiLayer(k: LayerKey): DefLayer[] {
     const src = idSumber(k);
     const L = (id: string, slot: Slot, interaktif: boolean, spec: Record<string, unknown>): DefLayer => ({ slot, interaktif, spec: { id: `nr-${k}-${id}`, source: src, ...spec } });
@@ -197,12 +246,15 @@ function definisiLayer(k: LayerKey): DefLayer[] {
     }
 }
 
+// [FR-04] Fitur tampil bila `tahun` <= tahun slider; fitur tanpa tahun dianggap 0 sehingga selalu tampil.
 const filterTahun = (tahun: number) => ['<=', ['coalesce', ['to-number', ['get', 'tahun']], 0], tahun];
 /** Filter tahun slider digabung dengan filter jenis bawaan layer Mesin Waktu (garis atau stasiun). */
 const denganTahun = (dasar: unknown, tahun: number) => (dasar ? ['all', dasar, filterTahun(tahun)] : filterTahun(tahun));
 
 /* ---------------- Geometri bantu ---------------- */
+// ===== [BAGIAN] Geometri bantu =====
 
+/** [RUMUS] Luas bertanda rumus shoelace (satuan derajat²): tanda + / − menunjukkan arah putar cincin, besarnya tidak dipakai. */
 function luasBertanda(cincin: Position[]): number {
     let s = 0;
     for (let i = 0; i < cincin.length - 1; i++) s += cincin[i][0] * cincin[i + 1][1] - cincin[i + 1][0] * cincin[i][1];
@@ -211,6 +263,7 @@ function luasBertanda(cincin: Position[]): number {
 
 /** Poligon redup selebar Jabodetabek+ dengan lubang di wilayah Top 3 (arah lubang dibalik dari cincin luar). */
 function topengRedup(geometri: Geometry[]): Feature<Polygon> {
+    // [FR-02] Cincin luar jauh melebihi Jabodetabek; tiap cincin luar wilayah Top 3 jadi lubang (arah putar harus berlawanan).
     const luar: Position[] = [[105.4, -7.6], [108.2, -7.6], [108.2, -5.4], [105.4, -5.4], [105.4, -7.6]];
     const arahLuar = Math.sign(luasBertanda(luar));
     const lubang: Position[][] = [];
@@ -222,6 +275,7 @@ function topengRedup(geometri: Geometry[]): Feature<Polygon> {
     return { type: 'Feature', properties: { peran: 'topeng' }, geometry: { type: 'Polygon', coordinates: [luar, ...lubang] } };
 }
 
+/** Meratakan semua koordinat geometri GeoJSON apa pun ke array `keluar` (untuk menghitung kotak batas). */
 function kumpulkanKoordinat(g: Geometry, keluar: Position[]): void {
     switch (g.type) {
         case 'Point': keluar.push(g.coordinates); break;
@@ -232,6 +286,7 @@ function kumpulkanKoordinat(g: Geometry, keluar: Position[]): void {
     }
 }
 
+/** Kotak batas [[minLng, minLat], [maxLng, maxLat]] dari daftar koordinat; null bila kosong/tidak valid. */
 function kotakBatas(koordinat: Position[]): [[number, number], [number, number]] | null {
     if (!koordinat.length) return null;
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -243,6 +298,7 @@ function kotakBatas(koordinat: Position[]): [[number, number], [number, number]]
 }
 
 /* ---------------- Ikon ---------------- */
+// ===== [BAGIAN] Ikon & penanda =====
 
 const IKON: { id: string; url: string; tinggi: number }[] = [
     { id: 'nr-tol', url: '/images/peta/tol.png', tinggi: 19 },
@@ -250,6 +306,10 @@ const IKON: { id: string; url: string; tinggi: number }[] = [
     { id: 'nr-halte-brt', url: '/images/peta/halte-brt.png', tinggi: 20 },
 ];
 
+/**
+ * Memuat ikon PNG (tol, halte, halte BRT) ke peta; pixelRatio diatur agar tinggi tampilnya sesuai `tinggi`.
+ * Ikon yang gagal hanya diberi peringatan (peta tetap jalan), lalu panah rute digambar.
+ */
 function muatIkon(m: Apa): Promise<void> {
     const satu = (i: (typeof IKON)[number]) =>
         Promise.resolve(m.loadImage(i.url))
@@ -284,20 +344,25 @@ function tambahPanah(m: Apa): void {
 
 /* ---------------- Penanda HTML ---------------- */
 
+/** Mengubah string HTML menjadi satu elemen DOM untuk dipakai sebagai Marker MapLibre. */
 function elemen(html: string): HTMLElement {
     const d = document.createElement('div');
     d.innerHTML = html.trim();
     return d.firstElementChild as HTMLElement;
 }
 
+// [FR-08] Pin titik yang sedang diperiksa (navy, bentuk tetesan).
 const PIN_SVG = '<svg width="30" height="38" viewBox="-15 -36 30 38"><path d="M0 0 C-3.5 -8 -13 -14 -13 -23 A13 13 0 1 1 13 -23 C13 -14 3.5 -8 0 0Z" fill="#0f1b3d" stroke="#fff" stroke-width="2"/><circle cy="-23" r="4.5" fill="#fff"/></svg>';
 
 /* ---------------- Mode kamera: 2D, Miring, 3D ---------------- */
+// ===== [BAGIAN] Mode kamera 2D/Miring/3D =====
 
+// [DATA] Ubin elevasi (DEM) AWS Terrain Tiles format Terrarium: ketinggian dikodekan dalam warna RGB piksel.
 const DEM_TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 /** Gedung 3D dari layer `building` tile OpenMapTiles (OpenFreeMap) dan medan dari AWS Terrarium. */
 function pasang3D(m: Apa): void {
+    // Cari sumber vektor OpenMapTiles dari gaya dasar; tinggi gedung dari atribut render_height (meter).
     const sumberVektor = Object.entries(m.getStyle()?.sources ?? {}).find(([, v]: [string, Apa]) => v?.type === 'vector')?.[0];
     if (sumberVektor && !m.getLayer('nr-gedung')) {
         m.addLayer(
@@ -323,6 +388,10 @@ function pasang3D(m: Apa): void {
     }
 }
 
+/**
+ * Menerapkan mode kamera: 'atas' = 2D (rotasi/pitch dimatikan), 'miring' = pitch 50°, '3d' = pitch 60° + gedung + medan.
+ * Bearing awal −17° bila peta belum diputar, agar kesan miring terlihat.
+ */
 function terapkanKamera(m: Apa, mode: ModeKamera, animasi: boolean): void {
     const miring = mode !== 'atas';
     for (const h of [m.dragRotate, m.touchPitch]) (miring ? h?.enable : h?.disable)?.call(h);
@@ -334,6 +403,7 @@ function terapkanKamera(m: Apa, mode: ModeKamera, animasi: boolean): void {
         m.keyboard?.disableRotation?.();
     }
     if (m.getLayer('nr-gedung')) m.setLayoutProperty('nr-gedung', 'visibility', mode === '3d' ? 'visible' : 'none');
+    // Medan 3D: ketinggian dari sumber DEM 'nr-dem' dilebihkan 1,5x (exaggeration) agar relief lebih terlihat.
     m.setTerrain(mode === '3d' && m.getSource('nr-dem') ? { source: 'nr-dem', exaggeration: 1.5 } : null);
     const tujuan = mode === 'atas' ? { pitch: 0, bearing: 0 } : { pitch: mode === '3d' ? 60 : 50, bearing: m.getBearing() || -17 };
     if (animasi) m.easeTo({ ...tujuan, duration: 800 });
@@ -341,17 +411,25 @@ function terapkanKamera(m: Apa, mode: ModeKamera, animasi: boolean): void {
 }
 
 /* ---------------- Komponen ---------------- */
+// ===== [BAGIAN] Komponen PetaMapLibre =====
 
+/**
+ * Komponen peta MapLibre. Peta dibuat sekali (useEffect []) lalu tiap kelompok props disinkronkan oleh useEffect sendiri:
+ * layer data, tahun, kamera, ekstrusi Uji Lahan, zoom, seleksi, isochrone, listing, rute, terbangKe.
+ * `siap` = gaya, slot, dan ikon sudah dimuat; sebelum itu efek sinkronisasi menunggu.
+ */
 export default function PetaMapLibre(props: Props) {
     const wadah = useRef<HTMLDivElement>(null);
     const peta = useRef<Apa>(null);
     const mb = useRef<MapLibreGL>(null);
     const [siap, setSiap] = useState(false);
+    // Layer yang sudah digambar (referensi FeatureCollection) untuk mendeteksi data baru tanpa menggambar ulang semuanya.
     const tergambar = useRef<Partial<Record<LayerKey, FeatureCollection>>>({});
     const idInteraktif = useRef<Set<string>>(new Set());
     const penandaSeleksi = useRef<Apa[]>([]);
     const penandaRute = useRef<Apa[]>([]);
     const popup = useRef<Apa>(null);
+    // Ref ke props terbaru: handler event peta dibuat sekali, jadi callback dibaca lewat panggil.current.
     const panggil = useRef(props);
     panggil.current = props;
     modeRuteAktif = props.modeRute;
@@ -391,6 +469,7 @@ export default function PetaMapLibre(props: Props) {
                 peta.current = m;
 
                 let dimuat = false;
+                // [CADANGAN] Batas 20 detik sampai event 'load'; lewat dari itu beralih ke Leaflet.
                 const waktuHabis = window.setTimeout(() => {
                     if (!dimuat) panggil.current.onGagal?.('Peta MapLibre tidak selesai dimuat dalam 20 detik.');
                 }, 20000);
@@ -406,6 +485,7 @@ export default function PetaMapLibre(props: Props) {
                 m.on('load', () => {
                     dimuat = true;
                     window.clearTimeout(waktuHabis);
+                    // Urutan pemasangan penting: slot dulu (penanda urutan), baru layer 3D, seleksi, rute.
                     FONT = fontDariGaya(m);
                     // Sungai dan badan air gaya OpenFreeMap positron bawaan abu-abu; biruin agar jelas sebagai air.
                     gaya.biruinAir(m);
@@ -432,6 +512,7 @@ export default function PetaMapLibre(props: Props) {
                     }
                 });
 
+                // Kelas CSS di wadah menurut zoom (dipakai CSS untuk menyembunyikan label/penanda saat zoom jauh).
                 const kelasZoom = () => {
                     const z = m.getZoom();
                     wadah.current?.classList.toggle('nr-zoom-jauh', z < 12);
@@ -441,10 +522,12 @@ export default function PetaMapLibre(props: Props) {
                 kelasZoom();
 
                 m.on('click', (e: Apa) => klik(m, e));
+                // Simpan posisi dalam skala Leaflet (+1) agar bisa dipakai PetaExplorer bila mesin berganti.
                 m.on('moveend', () => {
                     const c = m.getCenter();
                     simpanTampilan({ lat: c.lat, lng: c.lng, zoomLeaflet: m.getZoom() + 1 });
                 });
+                // Kursor tangan saat mouse di atas fitur yang bisa diklik.
                 m.on('mousemove', (e: Apa) => {
                     const ids = layerInteraktifAda(m);
                     const kena = ids.length ? m.queryRenderedFeatures(e.point, { layers: ids }).length > 0 : false;
@@ -452,6 +535,7 @@ export default function PetaMapLibre(props: Props) {
                 });
             })
             .catch((e: Error) => {
+                // [CADANGAN] CDN MapLibre gagal/terlalu lama (maplibre.ts) -> beralih ke Leaflet.
                 if (!batal) panggil.current.onGagal?.(e.message);
             });
         return () => {
@@ -462,6 +546,7 @@ export default function PetaMapLibre(props: Props) {
         };
     }, []);
 
+    /** Id layer yang bisa diklik saat ini; kosong saat mode rute/alat (klik dipakai untuk menaruh titik). */
     function layerInteraktifAda(m: Apa): string[] {
         if (modeRuteAktif) return [];
         const ids = [...idInteraktif.current].filter((id) => m.getLayer(id));
@@ -469,6 +554,10 @@ export default function PetaMapLibre(props: Props) {
         return ids;
     }
 
+    /**
+     * [ALUR] Klik peta, urutan prioritas: (1) wilayah Top 3 -> onPilihTop3 [FR-06]; (2) fitur layer -> popup [FR-08];
+     * (3) selain itu -> onKlikPeta (Peta.tsx memanggil Detail Lokasi / menaruh titik A-B / sudut area).
+     */
     function klik(m: Apa, e: Apa): void {
         const ll: TitikPeta = { lat: e.lngLat.lat, lng: e.lngLat.lng };
         // Wilayah Top 3 berada di atas layer data, sama seperti pane seleksi di Leaflet. Hanya di alat Jelajah.
@@ -490,6 +579,7 @@ export default function PetaMapLibre(props: Props) {
         panggil.current.onKlikPeta(ll);
     }
 
+    /** [FR-08] Buka popup fitur; tombol "Lihat detail" menutup popup lalu memanggil onLihatDetail di titik klik. */
     function bukaPopup(m: Apa, f: Apa, lngLat: Apa): void {
         const p = (f.properties ?? {}) as Record<string, any>;
         const isi = isiPopup(kunciDariSumber(String(f.source)), p, f.id);
@@ -517,6 +607,8 @@ export default function PetaMapLibre(props: Props) {
     }, [props.bahasa, siap]);
 
     // Sinkronisasi layer data.
+    // [FR-03] Layer tanpa fitur -> layer & sumber dihapus. Data baru (referensi berbeda) -> setData atau addSource + addLayer.
+    // Mesin Waktu langsung diberi filter tahun saat ditambahkan.
     useEffect(() => {
         const m = peta.current;
         if (!m || !siap) return;
@@ -553,6 +645,7 @@ export default function PetaMapLibre(props: Props) {
     }, [props.layer, props.aktif, siap]);
 
     // Slider Mesin Waktu.
+    // [FR-04] Hanya mengganti filter layer (tanpa mengunggah ulang data), jadi geser slider terasa instan.
     useEffect(() => {
         const m = peta.current;
         if (!m || !siap) return;
@@ -570,6 +663,7 @@ export default function PetaMapLibre(props: Props) {
     }, [props.modeKamera, siap]);
 
     // Uji Lahan 3D di peta: hasil kapasitas diekstrusi di atas lahan (lib/ekstrusi3d.ts). Saat pertama muncul, kamera terbang ke lahan dan memiring.
+    // [FR-23] Data ekstrusi membawa properti `tinggi`, `dasar`, `warna` per fitur (dibuat lib/ekstrusi3d.ts).
     const ekstrusiTampil = useRef(false);
     useEffect(() => {
         const m = peta.current;
@@ -613,6 +707,7 @@ export default function PetaMapLibre(props: Props) {
         }
     }, [props.ekstrusiLahan, siap]);
 
+    // Tombol zoom bilah alat: efek berjalan tiap `kunci` berubah (setiap klik), arah > 0 = perbesar.
     useEffect(() => {
         const m = peta.current;
         const z = props.perintahZoom;
@@ -621,6 +716,8 @@ export default function PetaMapLibre(props: Props) {
         else m.zoomOut();
     }, [props.perintahZoom?.kunci]);
 
+    // [FR-02] [FR-06] [FR-08] Semua bentuk seleksi masuk satu sumber 'nr-seleksi' dibedakan properti `peran`;
+    // penanda HTML (nomor peringkat, pin) dibuat ulang tiap kali.
     // Seleksi: topeng redup, wilayah Top 3, wilayah terpilih, lingkaran Titik, area gambar, nomor peringkat, pin titik.
     useEffect(() => {
         const m = peta.current;
@@ -638,6 +735,7 @@ export default function PetaMapLibre(props: Props) {
             }
         }
         const sudut = props.sudutArea ?? [];
+        // Alat Area: >= 3 sudut digambar poligon, 2 sudut sebagai garis, tiap sudut sebagai titik (sudut pertama lebih besar).
         if (sudut.length) {
             const xy = sudut.map((p) => [p.lng, p.lat]);
             if (xy.length >= 3) fitur.push({ type: 'Feature', properties: { peran: 'area' }, geometry: { type: 'Polygon', coordinates: [[...xy, xy[0]]] } });
@@ -663,6 +761,7 @@ export default function PetaMapLibre(props: Props) {
     }, [props.top3, props.top3Aktif, props.wilayahTerpilih, props.pin, props.isochrone, props.sudutArea, siap]);
 
     // Isochrone baru: peta menyesuaikan agar seluruh jangkauan terlihat (sama seperti Leaflet).
+    // [FR-08] Poligon isochrone berasal dari respons Detail Lokasi (Peta.tsx: detail.isochrone); di sini hanya kotak batasnya dihitung.
     useEffect(() => {
         const m = peta.current;
         if (!m || !siap || !props.isochrone?.features?.length) return;
@@ -704,7 +803,10 @@ export default function PetaMapLibre(props: Props) {
         if (l.baru) pasang(htmlPinListing('rumah', true, true), l.baru.lng, l.baru.lat);
     }, [props.listing, siap]);
 
+    // Rute terakhir yang sudah dipaskan kameranya (agar tidak fitBounds berulang untuk rute yang sama).
     const ruteTerpaskan = useRef<unknown>(null);
+    // [FR-10] [FR-11] Data rute dari [API] GET /api/commute (diambil Peta.tsx lewat api.rute). Moda terpilih digambar tebal & penuh,
+    // moda lain tipis dengan opasitas 0,4 sebagai pembanding.
     // Rute A→B: rel berwarna per lin, ojol, jalan kaki, mobil, stasiun, panah arah, titik A/B.
     useEffect(() => {
         const m = peta.current;
@@ -720,6 +822,7 @@ export default function PetaMapLibre(props: Props) {
             const op = kuat ? 1 : 0.4;
             const rel = r.publik.geometri.rel;
             const bagian = rel.type === 'MultiLineString' ? rel.coordinates : [rel.coordinates];
+            // Langkah 'naik' menunjuk indeks ruas rel (`garis`) dan lin-nya; ruas tanpa info lin diwarnai KRL Bogor.
             const linRuas = new Map<number, string>();
             r.publik.langkah?.forEach((l) => l.tipe === 'naik' && l.garis != null && linRuas.set(l.garis, l.lin));
             const warnaRuas = bagian.map((_, i) => gaya.warna.lin(linRuas.get(i) ?? 'bogor'));
@@ -765,6 +868,8 @@ export default function PetaMapLibre(props: Props) {
     }, [props.rute, props.moda, props.ruteA, props.ruteB, props.aktif?.mobilitas, siap]);
 
     // Pindah ke wilayah atau titik tanpa mengubah zoom (sama dengan versi Leaflet).
+    // [FR-07] Fly-to dari hasil pencarian/Top 3: kamera melompat (jumpTo, tanpa animasi) ke pusat kotak batas geometri,
+    // dipicu tiap `kunci` baru. Beda dengan Leaflet: opsi `paskan` (fitBounds) tidak dipakai di mesin ini.
     useEffect(() => {
         const m = peta.current;
         const t = props.terbangKe;
@@ -782,7 +887,10 @@ export default function PetaMapLibre(props: Props) {
     return <div ref={wadah} data-tur="peta" className={`${props.className ?? ''} nr-peta-maplibre`} role="region" aria-label="Peta Jabodetabek, klik untuk melihat detail lokasi" />;
 }
 
+// ===== [BAGIAN] Layer seleksi & rute =====
+
 /** Sumber dan layer seleksi (di atas data, di bawah rute). */
+// Wilayah Top 3 aktif (dipilih) lebih pekat (isi 0,14, garis 3,5) daripada yang lain (0,08, 2,5).
 function pasangSeleksi(m: Apa): void {
     m.addSource('nr-seleksi', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     const peran = (p: string) => ['==', ['get', 'peran'], p];
@@ -803,6 +911,7 @@ function pasangSeleksi(m: Apa): void {
 }
 
 /** Sumber dan layer rute (paling atas). */
+// Urutan: casing (tepi gelap/putih) -> garis berwarna -> ojol/jalan kaki titik-titik -> panah arah -> stasiun + label.
 function pasangRute(m: Apa): void {
     m.addSource('nr-rute', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     const peran = (p: string) => ['==', ['get', 'peran'], p];

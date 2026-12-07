@@ -4,6 +4,14 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * Tabel antrean (queue) bawaan Laravel untuk driver `database` (QUEUE_CONNECTION=database di .env.example).
+ * - jobs        : pekerjaan latar yang menunggu diproses worker.
+ * - job_batches : kumpulan job yang dijalankan sebagai satu batch.
+ * - failed_jobs : job yang gagal beserta pesan error-nya, untuk diperiksa/diulang.
+ * Bawaan kerangka Laravel; bukan bagian logika fitur NalarRuang (tidak menyimpan data pengguna, BR-6).
+ * Saat ini tidak ada job yang di-dispatch dari app/ maupun routes/; tabel disiapkan agar driver antrean valid.
+ */
 return new class extends Migration
 {
     /**

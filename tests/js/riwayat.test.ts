@@ -1,8 +1,12 @@
 // Tes logika murni riwayat undo/redo Uji Lahan. Jalankan: npm run test:js (Node 22.18+/24, tanpa dependensi).
+//
+// [FR-23] Menguji resources/js/lib/riwayat.ts (dipakai lib/proyekLahan.ts): tumpukan undo/redo desain Uji Lahan,
+// penggabungan perubahan sejenis yang berdekatan, dan batas panjang riwayat (BATAS_RIWAYAT).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { atur, bisaRedo, bisaUndo, buatRiwayat, catat, ganti, redo, undo, BATAS_RIWAYAT } from '../../resources/js/lib/riwayat.ts';
 
+// Harapan: catat menambah langkah; undo/redo bolak-balik mengembalikan nilai.
 test('catat menambah langkah dan undo/redo bolak-balik', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'a', 1000);
@@ -20,6 +24,7 @@ test('catat menambah langkah dan undo/redo bolak-balik', () => {
     assert.equal(bisaRedo(r), false);
 });
 
+// Harapan: perubahan sejenis yang berdekatan waktunya digabung jadi satu langkah.
 test('perubahan sejenis yang berdekatan digabung jadi satu langkah', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'tarik', 1000);
@@ -30,6 +35,7 @@ test('perubahan sejenis yang berdekatan digabung jadi satu langkah', () => {
     assert.equal(r.kini, 0);
 });
 
+// Harapan: jenis berbeda atau jeda lama menjadi langkah terpisah.
 test('jenis berbeda atau jeda lama tidak digabung', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'tarik', 1000);
@@ -39,6 +45,7 @@ test('jenis berbeda atau jeda lama tidak digabung', () => {
     assert.equal(r.lalu.length, 3);
 });
 
+// Harapan: perubahan pertama tidak digabung ke nilai awal (nilai awal tetap bisa di-undo).
 test('perubahan pertama pada riwayat kosong tidak digabung ke nilai awal', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'a', 1000);
@@ -47,6 +54,7 @@ test('perubahan pertama pada riwayat kosong tidak digabung ke nilai awal', () =>
     assert.equal(r.kini, 0, 'undo harus kembali ke nilai awal, bukan ke nilai tengah');
 });
 
+// Harapan: setelah undo, perubahan sejenis tidak digabung ke langkah sebelum undo.
 test('setelah undo, perubahan sejenis tidak digabung ke langkah sebelum undo', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'a', 1000);
@@ -57,6 +65,7 @@ test('setelah undo, perubahan sejenis tidak digabung ke langkah sebelum undo', (
     assert.equal(r.kini, 5);
 });
 
+// Harapan: perubahan baru setelah undo membuang langkah redo.
 test('perubahan baru setelah undo membuang langkah redo', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'a', 1000);
@@ -66,6 +75,7 @@ test('perubahan baru setelah undo membuang langkah redo', () => {
     assert.equal(bisaRedo(r), false);
 });
 
+// Harapan: nilai yang sama persis dengan sekarang tidak dicatat.
 test('nilai yang sama persis tidak dicatat', () => {
     const nilai = { x: 1 };
     let r = buatRiwayat(nilai);
@@ -75,6 +85,7 @@ test('nilai yang sama persis tidak dicatat', () => {
     assert.equal(r.lalu.length, 1, 'objek baru dianggap perubahan walau isinya sama');
 });
 
+// Harapan: panjang riwayat tidak melebihi BATAS_RIWAYAT.
 test('riwayat dibatasi', () => {
     let r = buatRiwayat(0);
     for (let i = 1; i <= BATAS_RIWAYAT + 20; i++) r = catat(r, i, `k${i}`, i * 10_000);
@@ -82,12 +93,14 @@ test('riwayat dibatasi', () => {
     assert.equal(r.lalu[0], 20);
 });
 
+// Harapan: undo/redo di ujung riwayat tidak mengubah apa pun.
 test('undo/redo di ujung tidak mengubah apa pun', () => {
     const r = buatRiwayat('a');
     assert.equal(undo(r), r);
     assert.equal(redo(r), r);
 });
 
+// Harapan: ganti mengubah nilai tanpa langkah undo; atur mengosongkan riwayat.
 test('ganti tidak membuat langkah undo dan atur membuang semuanya', () => {
     let r = buatRiwayat(0);
     r = catat(r, 1, 'a', 1000);

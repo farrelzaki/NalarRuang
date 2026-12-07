@@ -4,11 +4,20 @@
  * - `pintu` (masuk/keluar gedung) selalu menempel ke tepi zona bangunan.
  * Server memakai titik ini untuk jalan akses, letak parkir, lobi, dan jalur pejalan. Hanya Leaflet, tanpa plugin.
  * Koordinat ditukar sebagai [lng, lat] (konversi hanya di folder Map/).
+ *
+ * [FR-23] Uji Lahan: titik akses (gerbang kendaraan dan pintu gedung).
+ * Pemakai: Map/PetaExplorer.tsx (hanya mesin Leaflet).
+ * [ALUR] Pengguna menarik gerbang/pintu -> AlatAkses.kirim() -> onUbah (PetaExplorer -> props.onAksesBerubah di Pages/Peta.tsx)
+ *        -> state aksesLahan -> POST /api/lahan (field `akses`) -> server menempelkan titik ke tepi dan menghitung jalan masuk/lobi
+ *        -> respons `akses` -> AlatAkses.tampilkan() memakai posisi server.
+ *
+ * Isi: tempel/tempelRuas (proyeksi titik ke tepi), BATAS (rentang lebar/panjang), didalam, ujung, ikon, kelas AlatAkses.
  */
 import L from 'leaflet';
 import type { FeatureCollection, Point } from 'geojson';
 import type { AksesLahanMasuk, AksesLahanProps, JenisAkses } from '@/types';
 
+/** Teks antarmuka dwibahasa (label Gerbang/Pintu, judul tombol hapus); diisi PetaExplorer lewat tr('…', '…'). */
 export type TeksAkses = { label: Record<JenisAkses, string>; hapus: string };
 
 /** Titik terdekat pada kumpulan cincin (meter kira-kira, lng diskalakan cos lintang). */
@@ -21,7 +30,10 @@ function tempelRuas(t: L.LatLng, cincin: L.LatLng[][]): { titik: L.LatLng; ux: n
     let terbaik = t;
     let arah: [number, number] = [1, 0];
     let jarak = Infinity;
+    // [RUMUS] Bujur dikali cos(lintang) supaya satu satuan x ≈ satu satuan y (derajat bujur makin pendek ke arah kutub).
     const kos = Math.cos((t.lat * Math.PI) / 180);
+    // Untuk tiap ruas a–b: proyeksikan titik ke garis ab (parameter u dijepit 0..1 = tetap di dalam ruas),
+    // simpan ruas dengan jarak kuadrat terkecil beserta vektor arahnya yang dinormalkan.
     for (const r of cincin) {
         for (let i = 0; i < r.length; i++) {
             const a = r[i];
@@ -53,7 +65,10 @@ const BATAS: Record<JenisAkses, { lebar: [number, number]; panjang: [number, num
     pintu: { lebar: [1.5, 20], panjang: [1, 40], warna: '#7c3aed' },
 };
 
-/** Titik di dalam kumpulan cincin menurut aturan genap-ganjil (cincin luar + lubang sekaligus). */
+/**
+ * Titik di dalam kumpulan cincin menurut aturan genap-ganjil (cincin luar + lubang sekaligus).
+ * Ray casting: hitung sisi yang terpotong garis mendatar dari titik; ganjil = di dalam.
+ */
 function didalam(t: L.LatLng, cincin: L.LatLng[][]): boolean {
     let isi = false;
     for (const poli of cincin) {
@@ -69,10 +84,12 @@ function didalam(t: L.LatLng, cincin: L.LatLng[][]): boolean {
 /** Dua ujung gerbang selebar `lebar` m di sepanjang arah tepi. */
 function ujung(c: L.LatLng, ux: number, uy: number, lebar: number): [L.LatLng, L.LatLng] {
     const kos = Math.cos((c.lat * Math.PI) / 180);
+    // [RUMUS] Setengah lebar dalam derajat (1° ≈ 111.320 m); geser bujur dibagi cos(lintang) agar tetap dalam meter.
     const m = lebar / 2 / 111320;
     return [L.latLng(c.lat - m * uy, c.lng - (m * ux) / kos), L.latLng(c.lat + m * uy, c.lng + (m * ux) / kos)];
 }
 
+/** Ikon label gerbang/pintu: titik, nama, dan tombol × (data-hapus) untuk menghapus. */
 function ikon(jenis: JenisAkses, teks: TeksAkses): L.DivIcon {
     return L.divIcon({
         className: `nr-akses nr-akses--${jenis}`,
@@ -82,6 +99,12 @@ function ikon(jenis: JenisAkses, teks: TeksAkses): L.DivIcon {
     });
 }
 
+/**
+ * [FR-23] Penyunting gerbang dan pintu Uji Lahan di peta Leaflet. Dibuat sekali oleh PetaExplorer.
+ * Tiap akses digambar sebagai: garis tebal selebar bukaan, dua pegangan ujung (atur lebar), satu pegangan "dalam"
+ * (atur panjang jalan masuk/kedalaman lobi), dan label (geser sepanjang tepi, tombol hapus).
+ * onUbah(akses, tarik): daftar akses berubah (tarik = true selama ditarik, paling sering tiap 100 ms).
+ */
 export class AlatAkses {
     private peta: L.Map;
     private grup: L.LayerGroup;
@@ -93,6 +116,7 @@ export class AlatAkses {
     private teks: TeksAkses;
     /** Lebar gerbang bila belum diatur dan belum ada dari server (m). */
     private lebarBawaan = 6;
+    /** Panjang jalan masuk/lobi per akses menurut respons server (null = tidak ada), hanya untuk meletakkan pegangan "dalam". */
     private panjangServer: (number | null)[] = [];
     /** True selama gerbang/pintu ditarik; tampilan baru ditunda sampai tarikan selesai. */
     ditarik = false;
@@ -119,10 +143,12 @@ export class AlatAkses {
         return this.peta.layerPointToLatLng(p.add(L.point((d.x / n) * 26, (d.y / n) * 26)));
     }
 
+    /** Ganti teks saat bahasa antarmuka berubah. */
     setTeks(teks: TeksAkses): void {
         this.teks = teks;
     }
 
+    /** Lebar gerbang bawaan per tipe lahan (diatur PetaExplorer dari props.lebarGerbang: rumah = lebar jalan, kos/pribadi 3 m, lainnya 6 m). */
     setLebarBawaan(lebar: number): void {
         this.lebarBawaan = lebar;
     }
@@ -139,7 +165,9 @@ export class AlatAkses {
     ): void {
         this.lahan = lahan;
         this.gedung = gedung;
+        // Selama ditarik, respons server yang datang terlambat diabaikan agar pegangan tidak melompat dari bawah kursor.
         if (this.ditarik) return;
+        // Fitur server dicocokkan dengan akses lokal lewat nomor urut (properties.id = indeks dalam array yang dikirim).
         const server = new Map((dariServer?.features ?? []).map((f) => [f.properties.id, f] as const));
         // Panjang yang dipakai server (termasuk yang otomatis) hanya untuk meletakkan pegangan; tidak membuatnya manual.
         this.panjangServer = akses.map((a, i) => {
@@ -162,6 +190,7 @@ export class AlatAkses {
         this.gedung = gedung;
         let titik: L.LatLng | null = null;
         if (jenis === 'gerbang' && lahan.length >= 3) {
+            // Titik tengah tiap sisi lahan, diurutkan dari yang paling selatan; pilih yang belum punya gerbang dalam radius 10 m.
             const sisi = lahan
                 .map((a, i) => {
                     const b = lahan[(i + 1) % lahan.length];
@@ -171,6 +200,8 @@ export class AlatAkses {
             const ada = this.akses.filter((a) => a.jenis === 'gerbang').map((a) => L.latLng(a.titik[1], a.titik[0]));
             titik = sisi.find((p) => ada.every((g) => this.peta.distance(p, g) > 10)) ?? sisi[0];
         } else if (jenis === 'pintu' && gedung.length) {
+            // Pintu ditempel ke tepi gedung yang paling dekat ke gerbang pertama; tanpa gerbang, acuannya titik di lintang
+            // paling selatan lahan dengan bujur rata-rata titik lahan.
             const gerbang = this.akses.find((a) => a.jenis === 'gerbang');
             const acuan = gerbang
                 ? L.latLng(gerbang.titik[1], gerbang.titik[0])
@@ -184,20 +215,24 @@ export class AlatAkses {
         return this.akses;
     }
 
+    /** Hapus semua akses dari peta (Uji Lahan ditutup atau lahan belum punya hasil). */
     kosongkan(): void {
         this.akses = [];
         this.grup.clearLayers();
     }
 
+    /** Lepas grup layer dari peta. */
     hancurkan(): void {
         this.grup.clearLayers();
         this.grup.remove();
     }
 
+    /** Tepi tempat akses menempel: batas lahan untuk gerbang, cincin zona bangunan untuk pintu. */
     private tepi(jenis: JenisAkses): L.LatLng[][] {
         return jenis === 'gerbang' ? (this.lahan.length >= 3 ? [this.lahan] : []) : this.gedung;
     }
 
+    /** Gambar ulang semua gerbang/pintu beserta pegangannya, dan pasang event tarik/hapus. */
     private gambar(): void {
         this.grup.clearLayers();
         this.akses.forEach((a, i) => {
@@ -222,6 +257,7 @@ export class AlatAkses {
             // Pegangan panjang: tegak lurus tepi ke arah dalam (lahan untuk gerbang, gedung untuk pintu).
             const kedalam = () => {
                 const kos = Math.cos((ruas.titik.lat * Math.PI) / 180);
+                // Normal = arah tepi diputar 90°; diuji dengan titik 2 m ke arah itu: bila jatuh di luar, balik arahnya.
                 let nx = -ruas.uy;
                 let ny = ruas.ux;
                 const uji = 2 / 111320;
@@ -252,6 +288,7 @@ export class AlatAkses {
                 zIndexOffset: 1200,
             }).addTo(this.grup);
 
+            // Pindahkan semua bagian (garis, ujung, label, pandu, pegangan dalam) ke posisi ruas/lebar terbaru tanpa menggambar ulang.
             const susun = () => {
                 const [p, q] = ujung(ruas.titik, ruas.ux, ruas.uy, lebar);
                 garis.setLatLngs([p, q]);
@@ -267,6 +304,8 @@ export class AlatAkses {
             dalam.on('drag', () => {
                 const { nx, ny, kos } = kedalam();
                 const h = dalam.getLatLng();
+                // [RUMUS] Panjang = proyeksi skalar (dot product) posisi kursor ke vektor normal, dalam meter;
+                // dijepit ke rentang BATAS lalu dibulatkan ke kelipatan 0,5 m.
                 const proyeksi = ((h.lng - ruas.titik.lng) * kos * nx + (h.lat - ruas.titik.lat) * ny) * 111320;
                 panjang = Math.round(Math.max(batas.panjang[0], Math.min(batas.panjang[1], proyeksi)) * 2) / 2;
                 dalam.setLatLng(titikDalam());
@@ -300,6 +339,8 @@ export class AlatAkses {
                 });
                 h.on('drag', () => {
                     let t = tempelKe(h.getLatLng()).titik;
+                    // [RUMUS] Lebar = jarak ujung tetap ke ujung yang ditarik (meter), dijepit ke BATAS dan dibulatkan 0,5 m;
+                    // bila dijepit, ujung yang ditarik ditarik balik sepanjang garis yang sama.
                     const jarak = this.peta.distance(tetap, t);
                     const pakai = Math.round(Math.max(batas.lebar[0], Math.min(batas.lebar[1], jarak)) * 2) / 2;
                     if (jarak > 0 && Math.abs(pakai - jarak) > 0.01) {
@@ -322,6 +363,7 @@ export class AlatAkses {
         });
     }
 
+    /** Tiap gerakan tarik: kirim paling sering sekali tiap 100 ms (throttle) supaya /api/lahan tidak dibanjiri. */
     private saatTarik(): void {
         this.ditarik = true;
         const kini = performance.now();
@@ -331,12 +373,18 @@ export class AlatAkses {
         }
     }
 
+    /** Tarikan selesai: kirim bentuk final lalu gambar ulang. */
     private akhirTarik(): void {
         this.ditarik = false;
         this.kirim(false);
         this.gambar();
     }
 
+    /**
+     * Kirim daftar akses ke pemanggil: jenis, titik [lng, lat], dan lebar bila sudah diatur.
+     * Catatan: field `panjang` (dari pegangan "dalam") tidak ikut disalin di sini, dan tampilkan() juga membentuk ulang akses
+     * yang cocok dengan server tanpa `panjang`. Jadi panjang yang ditarik pengguna saat ini tidak sampai ke POST /api/lahan.
+     */
     private kirim(tarik: boolean): void {
         this.onUbah(this.akses.map((a) => ({ jenis: a.jenis, titik: [a.titik[0], a.titik[1]], ...(a.lebar !== undefined ? { lebar: a.lebar } : {}) })), tarik);
     }

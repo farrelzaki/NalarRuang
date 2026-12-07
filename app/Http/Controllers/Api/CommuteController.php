@@ -21,9 +21,37 @@ use Throwable;
  * (KRL, MRT, LRT, TransJakarta; ODbL-1.0), digambar mengikuti rel di PostGIS, lalu jalan kaki ke tujuan.
  * Opsi hindari ganjil-genap (T-024): ruas jalan (edge) rute Valhalla yang berada di poligon ganjil-genap PostGIS
  * diberi "palang" (exclude_polygons berupa garis pendek melintang), lalu rute dihitung ulang, beberapa putaran.
+ *
+ * [FR-10] [FR-11] [FR-16] Commute Simulator: pengguna menaruh pin A dan B di peta, lalu sistem menghitung
+ * estimasi jarak, waktu, dan biaya untuk kendaraan pribadi (mobil/motor) dan transportasi umum, plus garis rutenya.
+ *
+ * [API] GET /api/commute?dari=lat,lng&ke=lat,lng[&tol=0|1][&gg=0|1][&bbm=5000..30000][&kendaraan=mobil|motor]
+ *   Rute: routes/api.php (`Route::get('/commute', CommuteController::class)`, controller satu aksi __invoke).
+ *   Pemanggil frontend: resources/js/lib/api.ts (api.rute), dipicu dari Pages/Peta.tsx (mobil & motor paralel).
+ *   Respons: { pribadi: list<rute mobil>|null, publik: list<rute transit>|null, catatan: string }.
+ *
+ * [ALUR] Pin A/B di peta -> Peta.tsx -> api.ts GET /api/commute -> __invoke()
+ *   -> mobil(): Valhalla (cadangan OSRM) -> [opsional] putaran hindari ganjil-genap (PostGIS) -> bentukRuteMobil()
+ *   -> transit(): kandidat() stasiun/halte terdekat (PostGIS KNN) -> tarifSekaligus() (Commute Data API)
+ *      -> RuteTransit::rakit() + RailGraph (garis mengikuti rel) -> bentukRuteTransit() (+ akses jalan kaki/ojol)
+ *   -> JSON -> SimulatorRute.tsx (kartu moda) dan PetaMapLibre/PetaExplorer (garis rute).
+ *
+ * [CADANGAN] Valhalla gagal -> OSRM (hanya mobil); rute jalan kaki gagal -> jarak garis lurus x 1,3;
+ *   rute ojol gagal -> garis lurus titik-stasiun; tarif Commute API gagal -> pasangan stasiun itu dilewati;
+ *   tidak ada rute sama sekali -> `pribadi`/`publik` bernilai null.
+ * Semua panggilan layanan luar di-cache sehari (Cache::remember) agar demo tidak membebani server publik.
+ *
+ * Daftar isi:
+ *   - Konstanta asumsi biaya/kecepatan/ambang          - __invoke()            validasi & susun respons
+ *   - [BAGIAN] Kendaraan pribadi: mobil(), bentukRuteMobil(), dariTripValhalla(), jalanKakiAlternatif(), valhalla()
+ *   - [BAGIAN] Hindari ganjil-genap: palangGanjilGenap(), ruasGanjilGenap()
+ *   - [BAGIAN] OSRM: osrm() (jalan kaki & ojol); mobilOsrmBeberapa() (cadangan mobil, letaknya setelah ruasGanjilGenap())
+ *   - [BAGIAN] Transportasi umum: transit(), bentukRuteTransit(), tarifSekaligus(), namaLin(), koordinatStasiun(),
+ *              warnaKoridorTj(), grafRel(), menitAkses(), akses(), kandidat(), tabelKaki()
  */
 class CommuteController extends Controller
 {
+    // ===== [BAGIAN] Alamat layanan routing luar (server publik, tanpa kunci API) =====
     private const VALHALLA = 'https://valhalla1.openstreetmap.de/route';
     private const VALHALLA_TRACE = 'https://valhalla1.openstreetmap.de/trace_attributes';
     private const OSRM_MOBIL = 'https://router.project-osrm.org/route/v1/driving';
@@ -31,7 +59,9 @@ class CommuteController extends Controller
     private const OSRM_KAKI_TABEL = 'https://routing.openstreetmap.de/routed-foot/table/v1/driving';
     private const COMMUTE_API = 'https://api.commute.shiorilabs.id';
 
+    // ===== [BAGIAN] Konstanta asumsi estimasi (biaya, kecepatan, ambang) =====
     /** Asumsi estimasi; ubah setelah OQ-03 (sumber biaya) diputuskan. */
+    // [RUMUS] Waktu tempuh mobil dari routing (jalan lengang) dikali 1,4 sebagai pendekatan jam sibuk.
     private const FAKTOR_JAM_SIBUK = 1.4;
     private const HARGA_BBM = 10000;         // Rp per liter, bisa diubah pengguna lewat parameter bbm
     private const KM_PER_LITER = 12;         // konsumsi rata-rata mobil pribadi
@@ -67,8 +97,16 @@ class CommuteController extends Controller
     private const GG_MIN_LEWAT = 120;        // meter; lebih pendek dari ini dianggap hanya menyeberang persimpangan/simpang susun
     private const GG_BEBAS_UJUNG = 250;      // meter dari titik A/B tanpa palang (titik di ruas ganjil-genap tetap terjangkau)
 
+    /**
+     * [API] GET /api/commute — titik masuk endpoint (controller satu aksi).
+     *
+     * Parameter query: dari & ke ("lat,lng", wajib), tol (0 = hindari tol, bawaan 1), gg (1 = hindari ganjil-genap),
+     * bbm (harga BBM Rp/liter, 5.000-30.000), kendaraan (mobil|motor).
+     * Balasan 422 bila koordinat tidak berformat "lat,lng". Tidak ada data pengguna yang disimpan.
+     */
     public function __invoke(Request $request): JsonResponse
     {
+        // Validasi bawaan Laravel: gagal -> otomatis 422 dengan pesan per field.
         $request->validate(['dari' => 'required|string', 'ke' => 'required|string', 'tol' => 'nullable|in:0,1', 'gg' => 'nullable|in:0,1', 'bbm' => 'nullable|integer|min:5000|max:30000', 'kendaraan' => 'nullable|in:mobil,motor']);
         $kendaraan = $request->query('kendaraan', 'mobil') === 'motor' ? 'motor' : 'mobil';
         // Motor tidak boleh lewat jalan tol di Indonesia, jadi parameter tol diabaikan untuk motor.
@@ -81,6 +119,7 @@ class CommuteController extends Controller
             return response()->json(['message' => 'Format koordinat: lat,lng.'], 422);
         }
 
+        // [ALUR] Dua perhitungan terpisah: kendaraan pribadi (mobil/motor) dan transportasi umum.
         return response()->json([
             'pribadi' => $this->mobil($a, $b, $kendaraan, $lewatTol, $hargaBbm, $hindariGg),
             'publik' => $this->transit($a, $b),
@@ -88,6 +127,10 @@ class CommuteController extends Controller
         ]);
     }
 
+    /**
+     * Urai teks "lat,lng" menjadi [lat, lng] (float). Null bila bukan dua angka.
+     * Catatan: urutan di sini [lat, lng]; GeoJSON/OSRM memakai [lng, lat], jadi indeks dibalik saat dipakai.
+     */
     private function koordinat(string $teks): ?array
     {
         $p = array_map('trim', explode(',', $teks));
@@ -98,41 +141,64 @@ class CommuteController extends Controller
         return [(float) $p[0], (float) $p[1]];
     }
 
+    // ===== [BAGIAN] OSRM satu rute (jalan kaki & ojol; cadangan mobil ada di mobilOsrmBeberapa()) =====
+
+    /**
+     * Panggil satu server OSRM (mobil atau pejalan kaki) untuk rute A -> B.
+     * Dipakai jalanKakiAlternatif() dan akses() (ruas jalan kaki/ojol first-last mile).
+     *
+     * @param  string  $basis  alamat layanan (OSRM_MOBIL atau OSRM_KAKI)
+     * @param  array  $a  [lat, lng] titik awal
+     * @param  array  $b  [lat, lng] titik akhir
+     * @param  array  $tambahan  parameter query OSRM tambahan
+     * @return array|null rute pertama OSRM (distance meter, duration detik, geometry GeoJSON), null bila gagal
+     */
     private function osrm(string $basis, array $a, array $b, array $tambahan = []): ?array
     {
+        // Cache sehari, kunci = hash alamat + titik + opsi: permintaan sama tidak memanggil server publik lagi.
         $kunci = 'osrm:'.md5($basis.json_encode([$a, $b, $tambahan]));
 
         return Cache::remember($kunci, now()->addDay(), function () use ($basis, $a, $b, $tambahan) {
             try {
+                // OSRM meminta urutan lng,lat; overview=full + geometries=geojson agar garis rute langsung siap digambar.
                 $r = Http::timeout(12)->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])
                     ->get("{$basis}/{$a[1]},{$a[0]};{$b[1]},{$b[0]}", ['overview' => 'full', 'geometries' => 'geojson', ...$tambahan]);
                 $rute = $r->json('routes.0');
 
                 return $r->ok() && $rute ? $rute : null;
             } catch (Throwable $e) {
+                // Server publik mati/timeout: catat di log, kembalikan null agar pemanggil memakai cadangan.
                 Log::warning(__METHOD__.': '.$e->getMessage());
                 return null;
             }
         });
     }
 
+    // ===== [BAGIAN] Kendaraan pribadi (mobil/motor) =====
+
     /**
-     * Sampai 3 rute (utama + maks 2 alternatif, ala Google Maps). Hanya rute utama yang dihindarkan dari
+     * [FR-11] Sampai 3 rute (utama + maks 2 alternatif, ala Google Maps). Hanya rute utama yang dihindarkan dari
      * ganjil-genap (T-024); alternatif dilaporkan apa adanya dari Valhalla/OSRM.
      *
      * @return list<array>|null
      */
     private function mobil(array $a, array $b, string $kendaraan = 'mobil', bool $lewatTol = true, int $hargaBbm = self::HARGA_BBM, bool $hindariGg = false): ?array
     {
+        // [CADANGAN] Valhalla dulu (minta 2 alternatif); bila gagal dan kendaraannya mobil, pakai OSRM.
+        // Motor tidak punya cadangan: hanya profil mobil OSRM yang dipakai di sini (OSRM_MOBIL).
         $hasil = $this->valhalla($a, $b, $kendaraan, $lewatTol, [], 2) ?? ($kendaraan === 'mobil' ? $this->mobilOsrmBeberapa($a, $b, $lewatTol) : null);
         if (! $hasil) {
             return null;
         }
         $r = $hasil['utama'];
+        // Ruas ganjil-genap yang dilewati rute utama. Hanya rute Valhalla yang punya 'bukan_tol';
+        // rute cadangan OSRM tidak punya, sehingga ruasGg kosong dan putaran hindari dilewati.
         $ruasGg = isset($r['bukan_tol']) ? $this->ruasGanjilGenap($r['bukan_tol']) : [];
         // Simpan rute terbaik: paling pendek menyusuri ruas ganjil-genap, lalu paling cepat.
         $sekarang = $r;
         $palang = [];
+        // Putaran hindari ganjil-genap (maks GG_PUTARAN kali, maks GG_MAKS_PALANG palang karena batas Valhalla publik):
+        // pasang palang di ruas ganjil-genap rute sekarang -> hitung ulang rute -> ulangi pada rute baru.
         for ($i = 0; $hindariGg && $ruasGg && $i < self::GG_PUTARAN && count($palang) < self::GG_MAKS_PALANG; $i++) {
             $baru = $this->palangGanjilGenap($sekarang['bentuk'], $a, $b);
             if (! $baru) {
@@ -145,6 +211,7 @@ class CommuteController extends Controller
                 break;
             }
             $ruas = $this->ruasGanjilGenap($sekarang['bukan_tol']);
+            // Perbandingan array PHP = leksikografis: utamakan meter ganjil-genap paling sedikit, lalu waktu tercepat.
             if ([array_sum($ruas), $sekarang['detik']] < [array_sum($ruasGg), $r['detik']]) {
                 [$r, $ruasGg] = [$sekarang, $ruas];
             }
@@ -161,14 +228,21 @@ class CommuteController extends Controller
         return array_slice($rute, 0, 3);
     }
 
+    /**
+     * [FR-11] Ubah rute internal (meter, detik, meter_tol, geometri) menjadi satu entri `pribadi` pada respons:
+     * jarak km, waktu menit, rincian biaya BBM + tol, status ganjil-genap, garis GeoJSON, dan alternatif jalan kaki.
+     */
     private function bentukRuteMobil(array $a, array $b, array $r, bool $lewatTol, int $hargaBbm, string $kendaraan, bool $hindariGg, array $ruasGg): array
     {
         $km = $r['meter'] / 1000;
+        // [RUMUS] Tarif tol = km tol x Rp350, dibulatkan ke Rp500 terdekat, minimal Rp7.000; 0 bila tidak lewat tol.
         $tol = $r['meter_tol'] > 0 ? (int) max(self::TOL_MINIMUM, round($r['meter_tol'] / 1000 * self::TOL_PER_KM / 500) * 500) : 0;
 
         $kmPerLiter = $kendaraan === 'motor' ? self::KM_PER_LITER_MOTOR : self::KM_PER_LITER;
+        // [RUMUS] Biaya BBM = (km / km per liter) x harga BBM per liter, dibulatkan ke Rp100.
         $bbm = (int) (round($km / $kmPerLiter * $hargaBbm / 100) * 100);
 
+        // [RUMUS] waktu_menit = detik routing / 60 x FAKTOR_JAM_SIBUK (1,4).
         return [
             'jarak_km' => round($km, 1),
             'waktu_menit' => (int) round($r['detik'] / 60 * self::FAKTOR_JAM_SIBUK),
@@ -190,7 +264,9 @@ class CommuteController extends Controller
         if (! $leg) {
             return null;
         }
+        // Panjang jalan tol (km) = jumlah panjang manuver bertanda toll; dipakai untuk estimasi tarif tol.
         $tol = array_sum(array_map(fn ($m) => ! empty($m['toll']) ? $m['length'] : 0, $leg['maneuvers'] ?? []));
+        // Bentuk rute Valhalla berupa encoded polyline presisi 6 -> daftar [lng, lat].
         $titik = Polyline::decode($leg['shape']);
         // Potongan rute di luar jalan tol (jalan tol tidak terkena ganjil-genap).
         $bukanTol = [];
@@ -220,6 +296,8 @@ class CommuteController extends Controller
      */
     private function jalanKakiAlternatif(array $a, array $b, float $meterMobil): ?array
     {
+        // [RUMUS] Hanya bila jarak lurus <= 2 km DAN rute mobil > 2x jarak lurus (dianggap memutar).
+        // RailGraph::meter memakai urutan [lng, lat], jadi indeks dibalik.
         $lurus = RailGraph::meter([$a[1], $a[0]], [$b[1], $b[0]]);
         if ($lurus > self::JARAK_PENDEK_JALAN_KAKI || $meterMobil <= $lurus * self::RASIO_MOBIL_MEMUTAR) {
             return null;
@@ -245,11 +323,15 @@ class CommuteController extends Controller
     {
         $costing = $kendaraan === 'motor' ? 'motorcycle' : 'auto';
 
+        // Cache sehari per kombinasi titik + kendaraan + tol + palang + jumlah alternatif.
         return Cache::remember('valhalla:'.md5(json_encode([$a, $b, $kendaraan, $lewatTol, $palang, $alternates])), now()->addDay(), function () use ($a, $b, $costing, $kendaraan, $lewatTol, $palang, $alternates) {
             try {
+                // Bobot preferensi Valhalla 0..1: motor 0 untuk jalan bebas hambatan & tol (dilarang);
+                // mobil 1 (suka tol) atau use_tolls 0 bila pengguna mematikan opsi tol.
                 $opsi = $kendaraan === 'motor'
                     ? ['use_highways' => 0.0, 'use_tolls' => 0.0]
                     : ($lewatTol ? ['use_highways' => 1.0, 'use_tolls' => 1.0] : ['use_tolls' => 0.0]);
+                // array_filter membuang kunci kosong (exclude_polygons [] / alternates null) agar tidak dikirim.
                 $r = Http::timeout(12)->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])->post(self::VALHALLA, array_filter([
                     'locations' => [['lat' => $a[0], 'lon' => $a[1]], ['lat' => $b[0], 'lon' => $b[1]]],
                     'costing' => $costing,
@@ -269,11 +351,14 @@ class CommuteController extends Controller
 
                 return ['utama' => $utama, 'alternatif' => $alternatif];
             } catch (Throwable $e) {
+                // [CADANGAN] null -> mobil() beralih ke OSRM.
                 Log::warning(__METHOD__.': '.$e->getMessage());
                 return null;
             }
         });
     }
+
+    // ===== [BAGIAN] Hindari ganjil-genap (T-024) =====
 
     /**
      * Palang untuk bagian rute yang menyusuri ruas ganjil-genap (>= GG_MIN_LEWAT m berturut-turut, di luar jalan tol,
@@ -285,6 +370,7 @@ class CommuteController extends Controller
      */
     private function palangGanjilGenap(string $bentuk, array $a, array $b): array
     {
+        // Langkah 1: minta Valhalla memecah rute menjadi edge (ruas jalan) beserta indeks titik, status tol, dan panjang.
         $edge = Cache::remember('valhalla-edge:'.md5($bentuk), now()->addDay(), function () use ($bentuk) {
             try {
                 $r = Http::timeout(12)->withHeaders(['User-Agent' => 'NalarRuang/0.1 (proyek mahasiswa IPB)'])->post(self::VALHALLA_TRACE, [
@@ -304,6 +390,7 @@ class CommuteController extends Controller
             return [];
         }
 
+        // Langkah 2: tiap edge diwakili satu titik tengah (tengah segmen di pertengahan edge) dan vektor arahnya.
         $titik = Polyline::decode($bentuk);
         $calon = [];
         foreach ($edge as $e) {
@@ -321,6 +408,12 @@ class CommuteController extends Controller
             return [];
         }
 
+        // Langkah 3 [POSTGIS]: cek sekaligus titik tengah mana yang jatuh di poligon ganjil-genap.
+        // $daftar(0)/$daftar(1) = literal array Postgres '{x1,x2,..}' berisi bujur/lintang; unnest ... WITH ORDINALITY
+        // mengubahnya jadi baris (x, y, i) dengan i = nomor urut mulai 1. Syarat:
+        //   - ST_Intersects dengan fitur_peta layer 'mobilitas' jenis 'ganjil_genap' (geometri EPSG:4326);
+        //   - NOT ST_DWithin(...::geography, GG_BEBAS_UJUNG) = tidak dalam 250 METER dari titik A/B
+        //     (cast ke geography membuat jarak dalam meter, bukan derajat).
         $daftar = fn (int $sb) => '{'.implode(',', array_map(fn ($c) => $c['tengah'][$sb], $calon)).'}';
         $kena = array_flip(array_column(DB::select(
             "SELECT t.i FROM unnest(?::float8[], ?::float8[]) WITH ORDINALITY AS t(x, y, i)
@@ -340,10 +433,15 @@ class CommuteController extends Controller
                 $terakhir = -INF;
                 foreach ($kelompok as $c) {
                     $jarak += $c['m'];
+                    // Lewati edge di awal kelompok (< GG_MIN_LEWAT/2 m, area persimpangan), edge < 15 m,
+                    // dan edge yang belum GG_JARAK_PALANG m dari palang terakhir.
                     if ($jarak - $c['m'] / 2 < self::GG_MIN_LEWAT / 2 || $c['m'] < 15 || $jarak - $terakhir < self::GG_JARAK_PALANG) {
                         continue;
                     }
                     $terakhir = $jarak;
+                    // [RUMUS] Palang = garis tegak lurus arah jalan: vektor arah (dx, dy) diputar 90 derajat menjadi
+                    // (-dy, dx), dinormalkan, lalu dikali GG_SETENGAH_PALANG derajat (+-4,4 m) ke tiap sisi.
+                    // Cincin [ujung1, ujung2, ujung1] = poligon pipih 3 titik sudut untuk exclude_polygons.
                     $n = hypot(...$c['arah']) ?: 1;
                     $d = [-$c['arah'][1] / $n * self::GG_SETENGAH_PALANG, $c['arah'][0] / $n * self::GG_SETENGAH_PALANG];
                     [$x, $y] = $c['tengah'];
@@ -353,6 +451,7 @@ class CommuteController extends Controller
             }
             $kelompok = [];
         };
+        // $kena berindeks mulai 1 (ORDINALITY), sedangkan $calon mulai 0, maka $i + 1.
         foreach ($calon as $i => $c) {
             if (! $c['tol'] && isset($kena[$i + 1])) {
                 $kelompok[] = $c;
@@ -377,6 +476,10 @@ class CommuteController extends Controller
             return [];
         }
 
+        // [POSTGIS] Potongan rute non-tol digabung jadi MultiLineString (EPSG:4326) lalu ST_LineMerge.
+        // ST_Intersection dengan poligon ganjil-genap -> ST_Dump memecah hasil jadi bagian tunggal;
+        // hanya bagian LINESTRING yang panjangnya (ST_Length geography = METER) >= GG_MIN_LEWAT yang dihitung,
+        // lalu dijumlah per nama ruas. Hasil: [nama ruas => meter].
         return array_column(DB::select(
             "WITH r AS (SELECT ST_LineMerge(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)) AS g)
              SELECT f.nama, sum(ST_Length(d.geom::geography)) AS m FROM r
@@ -388,7 +491,10 @@ class CommuteController extends Controller
         ), 'm', 'nama');
     }
 
-    /** Cadangan bila Valhalla gagal: OSRM publik, dengan hingga 2 rute alternatif bila tersedia. */
+    /**
+     * [CADANGAN] Cadangan bila Valhalla gagal: OSRM publik, dengan hingga 2 rute alternatif bila tersedia.
+     * OSRM tidak memberi panjang ruas tol, jadi meter_tol = 0 (biaya tol tidak dihitung) dan tanpa 'bukan_tol'.
+     */
     private function mobilOsrmBeberapa(array $a, array $b, bool $lewatTol = true): ?array
     {
         $kunci = 'osrm-alt:'.md5(json_encode([$a, $b, $lewatTol]));
@@ -414,14 +520,17 @@ class CommuteController extends Controller
         return ['utama' => $bentuk($hasil[0]), 'alternatif' => array_map($bentuk, array_slice($hasil, 1, 2))];
     }
 
+    // ===== [BAGIAN] Transportasi umum (KRL, MRT, LRT, TransJakarta) =====
+
     /**
-     * Sampai 3 kombinasi stasiun naik/turun terbaik (rel dan halte TransJakarta terdekat di kedua ujung),
+     * [FR-11] Sampai 3 kombinasi stasiun naik/turun terbaik (rel dan halte TransJakarta terdekat di kedua ujung),
      * diurutkan dari total waktu (jalan kaki + perjalanan) paling kecil, ala Google Maps.
      *
      * @return list<array>|null
      */
     private function transit(array $a, array $b): ?array
     {
+        // Semua pasangan kandidat naik (dekat A) x turun (dekat B), maks 3 x 3 = 9; stasiun yang sama dilewati.
         $pasangan = [];
         foreach ($this->kandidat($a) as $sa) {
             foreach ($this->kandidat($b) as $sb) {
@@ -437,6 +546,8 @@ class CommuteController extends Controller
             if (! ($tarif = $semuaTarif[$i])) {
                 continue;
             }
+            // [ALUR] Rakit rute dari data tarif. Argumen ke-4 (callback) menggambar garis mengikuti rel/koridor
+            // (RailGraph lewat grafRel), argumen ke-5 (callback) memberi warna koridor TransJakarta dari data.
             $rute = (new RuteTransit())->rakit(
                 $tarif,
                 $this->koordinatStasiun(),
@@ -467,6 +578,11 @@ class CommuteController extends Controller
         return $hasil;
     }
 
+    /**
+     * [FR-11] Gabungkan ruas akses awal (A -> stasiun naik), rute transit, dan ruas akses akhir (stasiun turun -> B)
+     * menjadi satu entri `publik`: total jarak/waktu/biaya, rincian teks, langkah, stasiun, dan geometri per jenis
+     * (jalan_kaki, ojol, rel) agar peta bisa menggambar tiap jenis dengan gaya berbeda.
+     */
     private function bentukRuteTransit(array $a, array $b, object $sa, object $sb, array $rute): array
     {
         $awal = $this->akses($a, [$sa->lat, $sa->lng], $sa->meter, $sa->nama, $sa->jalan ?? null);
@@ -513,6 +629,7 @@ class CommuteController extends Controller
      */
     private function tarifSekaligus(array $pasangan): array
     {
+        // Cek cache per pasangan dulu; hanya yang belum ada ($kurang) yang diminta ke API lewat Http::pool (paralel).
         $kunci = array_map(fn ($p) => "commute:tarif:{$p[0]}:{$p[1]}", $pasangan);
         $hasil = array_map(fn ($k) => Cache::get($k), $kunci);
         $kurang = array_keys(array_filter($hasil, fn ($h) => $h === null));
@@ -567,6 +684,8 @@ class CommuteController extends Controller
     /** id stasiun/halte Commute Data API -> [lng, lat], dari layer mobilitas. */
     private function koordinatStasiun(): array
     {
+        // [POSTGIS] ST_X/ST_Y mengambil bujur/lintang titik (EPSG:4326). Di-cache selamanya: data stasiun
+        // jarang berubah; kunci ini dihapus otomatis oleh DemoPetaSeeder saat reseed.
         return Cache::rememberForever('commute:koordinat-stasiun', function () {
             $hasil = [];
             foreach (DB::select("SELECT atribut->>'kode' AS kode, ST_X(geom) AS lng, ST_Y(geom) AS lat FROM fitur_peta
@@ -581,6 +700,8 @@ class CommuteController extends Controller
     /** Warna koridor TransJakarta sungguhan dari data (sama sumber dengan layer Mobilitas), bila atribut 'warna' ada. */
     private function warnaKoridorTj(string $koridor): ?string
     {
+        // Di-cache selamanya per koridor. Catatan: kunci ini TIDAK dihapus DemoPetaSeeder saat reseed,
+        // jadi perubahan warna koridor baru terlihat setelah `php artisan cache:clear`.
         return Cache::rememberForever("commute:warna-tj:{$koridor}", fn () => DB::selectOne(
             "SELECT atribut->>'warna' AS warna FROM fitur_peta WHERE layer_id = 'jaringan_tj' AND atribut->>'koridor' = ? AND atribut->>'warna' IS NOT NULL LIMIT 1",
             [$koridor],
@@ -590,8 +711,11 @@ class CommuteController extends Controller
     /** Graf jalur per jenis (krl, mrt, lrt, atau koridor TransJakarta "tj:13B") dari PostGIS, disimpan di cache. */
     private function grafRel(string $jenis): RailGraph
     {
+        // `static`: graf yang sudah dibangun dipakai ulang selama satu permintaan (banyak pasangan stasiun).
         static $graf = [];
         if (! isset($graf[$jenis])) {
+            // Koridor TransJakarta dicari lewat atribut koridor di layer jaringan_tj; KRL/MRT/LRT lewat kolom jenis.
+            // [POSTGIS] Hanya geometri LINESTRING, diekspor ST_AsGeoJSON 6 desimal lalu jadi node/edge RailGraph.
             [$sql, $ikat] = str_starts_with($jenis, 'tj:')
                 ? ["layer_id = 'jaringan_tj' AND atribut->>'koridor' = ?", [substr($jenis, 3)]]
                 : ['jenis = ?', [$jenis]];
@@ -612,6 +736,9 @@ class CommuteController extends Controller
      */
     private function menitAkses(object $s): float
     {
+        // [RUMUS] Jarak jalan kaki = hasil tabel OSRM bila ada; bila tidak dan dekat, garis lurus x 1,3 (faktor liku jalan).
+        //   jalan kaki (<= 1,5 km): meter / 80 m per menit x 1,5 (keengganan berjalan)
+        //   selain itu ojol: 4 menit tunggu + (garis lurus x 1,3) / 350 m per menit + 5 menit penalti
         $jalan = $s->jalan ?? ($s->meter <= self::MAKS_JALAN_KAKI ? $s->meter * 1.3 : null);
         if ($jalan !== null && $jalan <= self::MAKS_RUTE_JALAN) {
             return $jalan / self::KECEPATAN_KAKI * self::ENGGAN_JALAN;
@@ -628,13 +755,17 @@ class CommuteController extends Controller
      */
     private function akses(array $dari, array $ke, float $lurus, string $tujuan, ?float $jalanTabel = null): array
     {
+        // Rute pejalan kaki OSRM hanya diminta bila garis lurus <= 2 km (lebih jauh pasti ojol).
         $kaki = $lurus <= self::MAKS_JALAN_KAKI * 2 ? $this->osrm(self::OSRM_KAKI, $dari, $ke) : null;
+        // [CADANGAN] Jarak jalan kaki: rute OSRM -> tabel OSRM -> garis lurus x 1,3.
         $mKaki = $kaki['distance'] ?? $jalanTabel ?? $lurus * 1.3;
         $jalan = ['tipe' => 'jalan', 'ke' => $tujuan, 'menit' => (int) max(1, round($mKaki / self::KECEPATAN_KAKI)), 'meter' => (int) round($mKaki), 'geometri' => $kaki['geometry'] ?? null];
         // Rute pejalan kaki sungguhan pendek: jalan kaki, walau garis lurusnya sedikit di atas batas.
         if ($mKaki <= self::MAKS_RUTE_JALAN && ($lurus <= self::MAKS_JALAN_KAKI || $kaki)) {
             return $jalan;
         }
+        // Ojol: rute OSRM mobil; [CADANGAN] bila gagal, jarak = garis lurus x 1,3 dan geometri garis lurus.
+        // [RUMUS] menit ojol = TUNGGU_OJOL (4) + meter / KECEPATAN_OJOL (350 m/menit); biaya rata TARIF_OJOL.
         $r = $this->osrm(self::OSRM_MOBIL, $dari, $ke);
         $m = $r['distance'] ?? $lurus * 1.3;
         $ojol = [
@@ -659,6 +790,9 @@ class CommuteController extends Controller
         ];
         $hasil = [];
         foreach ($pilihan as [$syarat, $maks, $n]) {
+            // [POSTGIS] KNN: ORDER BY geom <-> titik memakai indeks GIST untuk mengambil N terdekat dengan cepat
+            // (urutan kasar dalam derajat). Jarak sesungguhnya dihitung ST_Distance pada geography = METER,
+            // lalu disaring <= batas (12 km stasiun rel, 4 km halte TransJakarta) di PHP.
             $baris = DB::select(
                 "SELECT atribut->>'kode' AS kode, nama, ST_Y(geom) AS lat, ST_X(geom) AS lng,
                         ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS meter
@@ -675,6 +809,8 @@ class CommuteController extends Controller
         }
         $hasil = array_values($hasil);
 
+        // Untuk kandidat <= 2 km, ambil jarak jalan kaki sungguhan sekaligus (satu panggilan tabel OSRM),
+        // lalu urutkan semua kandidat menurut menitAkses() dan ambil KANDIDAT_PER_SISI teratas.
         $dekat = array_values(array_filter($hasil, fn ($s) => $s->meter <= self::MAKS_JALAN_KAKI * 2));
         if ($dekat) {
             $jarak = $this->tabelKaki($p, array_map(fn ($s) => [(float) $s->lat, (float) $s->lng], $dekat));
@@ -708,10 +844,12 @@ class CommuteController extends Controller
                 return null;
             }
         });
+        // [CADANGAN] Tabel gagal -> semua null; pemanggil memakai garis lurus x 1,3.
         if (! is_array($hasil)) {
             return array_fill(0, count($tujuan), null);
         }
 
+        // Elemen pertama = jarak titik asal ke dirinya sendiri (0), jadi dibuang.
         return array_map(fn ($m) => is_numeric($m) ? (float) $m : null, array_slice($hasil, 1));
     }
 }

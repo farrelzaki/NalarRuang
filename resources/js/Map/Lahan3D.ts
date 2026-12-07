@@ -7,6 +7,17 @@
  * parkir, slot) jadi bidang datar; atap limas dibentuk miring sungguhan (di peta MapLibre disusun bertingkat).
  *
  * Koordinat: x ke timur, z ke selatan (meter dari pusat lahan), y ke atas. Konversi GeoJSON [lng, lat] di sini saja.
+ *
+ * [FR-23] Uji Lahan, pratinjau 3D di kartu yang mengambang di atas peta (Components/Pratinjau3D.tsx), bukan 3D di peta MapLibre.
+ * Pemakai: Components/Pratinjau3D.tsx (buatAdegan) dan Map/EksporLahan.ts (buatModel, untuk unduh .glb).
+ * [ALUR] POST /api/lahan -> LahanResponse di Pages/Peta.tsx -> Pratinjau3D -> buatAdegan() -> buatModel() -> three.js menggambar.
+ *
+ * Isi:
+ * - proyeksi(), poligon(), bentuk()     : GeoJSON derajat -> bentuk 2D dalam meter.
+ * - ekstrusi(), datar(), geometriLimas() : bentuk 2D -> geometri 3D (balok, pelat, atap limas).
+ * - garisCincin()                      : garis keliling lahan / garis tiap lantai.
+ * - buatModel()                        : model isi hasil (dipakai pratinjau dan ekspor).
+ * - buatAdegan()                       : renderer, lampu, tanah, kamera orbit, loop gambar.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -16,8 +27,14 @@ import type { LahanResponse } from '@/types';
 import { atapLimas, bangunModelLahan, JENIS_PELAT, type Gaya3D } from '@/lib/ekstrusi3d';
 
 
+/** Fungsi pengubah satu titik GeoJSON [lng, lat] ke [x timur, y utara] dalam meter. */
 type Proyeksi = (p: Position) => [number, number];
 
+/**
+ * [RUMUS] Proyeksi lokal equirectangular di sekitar pusat lahan (lat0, lng0).
+ * 1° lintang ≈ 110.574 m; 1° bujur ≈ 111.320 m × cos(lintang). Cukup teliti untuk lahan kecil (batas klien < 20 ha,
+ * lib/batasLahan.ts memakai pendekatan yang sama).
+ */
 function proyeksi(lat0: number, lng0: number): Proyeksi {
     const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
     const ky = 110574;
@@ -33,6 +50,11 @@ function poligon(g: Geometry | null | undefined): Position[][][] {
     return [];
 }
 
+/**
+ * Cincin GeoJSON (luar + lubang) -> THREE.Shape dalam meter. Titik penutup cincin (sama dengan titik pertama) dibuang.
+ * `skala` ≠ 1 mengecilkan/membesarkan bentuk terhadap rata-rata titiknya; dalam mode itu lubang diabaikan.
+ * Mengembalikan null bila cincin luar kurang dari 4 posisi (3 titik + titik penutup).
+ */
 function bentuk(cincin: Position[][], p: Proyeksi, skala = 1): THREE.Shape | null {
     const luar = cincin[0];
     if (!luar || luar.length < 4) return null;
@@ -53,12 +75,15 @@ function bentuk(cincin: Position[][], p: Proyeksi, skala = 1): THREE.Shape | nul
 
 /** Ekstrusi bentuk dari ketinggian y0 setebal tinggi (bidang XY diputar ke XZ, utara = -z). */
 function ekstrusi(s: THREE.Shape, tinggi: number, y0 = 0): THREE.BufferGeometry {
+    // Tebal minimum 5 cm supaya bentuk setinggi 0 tidak menjadi geometri gepeng yang rusak.
     const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.05, tinggi), bevelEnabled: false });
+    // Putar -90° pada sumbu X: bidang gambar XY (y = utara) menjadi lantai XZ, ekstrusi (+z) menjadi tinggi (+y).
     g.rotateX(-Math.PI / 2);
     g.translate(0, y0, 0);
     return g;
 }
 
+/** Bidang datar tanpa ketebalan pada ketinggian y (untuk jenis pelat di JENIS_PELAT: jalan, aspal, taman, slot, jalur, halaman, kolam, dst.). */
 function datar(s: THREE.Shape, y: number): THREE.BufferGeometry {
     const g = new THREE.ShapeGeometry(s);
     g.rotateX(-Math.PI / 2);
@@ -68,9 +93,12 @@ function datar(s: THREE.Shape, y: number): THREE.BufferGeometry {
 
 /** Atap limas dari `atapLimas` (meter, [x, utara]) setinggi y0 sampai puncak: dua trapesium, dua segitiga, dan plafon tritisan. */
 function geometriLimas(a: NonNullable<ReturnType<typeof atapLimas>>, y0: number): THREE.BufferGeometry {
+    // [x, utara] -> [x, y, z] dengan z = -utara.
     const v = ([x, n]: [number, number], y: number) => [x, y, -n];
+    // A–D: empat sudut kaki atap pada y0; R1–R2: dua ujung bubungan (garis puncak) pada y0 + tinggi atap.
     const [A, B, C, D] = a.sudut.map((t) => v(t, y0));
     const [R1, R2] = a.bubungan.map((t) => v(t, y0 + a.tinggi));
+    // 8 segitiga (tiap 3 titik): 2 trapesium sisi panjang (masing-masing 2 segitiga), 2 segitiga ujung, 2 segitiga plafon bawah.
     const segitiga = [A, B, R2, A, R2, R1, C, D, R1, C, R1, R2, B, C, R2, D, A, R1, A, C, B, A, D, C];
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(segitiga.flat(), 3));
@@ -85,12 +113,21 @@ function garisCincin(cincin: Position[], p: Proyeksi, y: number): THREE.Vector3[
     return pasangan;
 }
 
+/** Pegangan adegan 3D yang dikembalikan buatAdegan(): perbarui isi tanpa membuat ulang kanvas, atau bebaskan semua sumber daya. */
 export type Adegan3D = { perbarui(data: LahanResponse, lahan: Polygon | null, gaya?: Gaya3D): void; hancurkan(): void };
 
 /** Model 3D isi hasil (tanpa tanah, lampu, kamera): dipakai pratinjau dan ekspor .glb. Meter; x ke timur, z ke selatan, y ke atas. */
+/**
+ * [FR-23] Pemakai: buatAdegan() (pratinjau) dan eksporGLB() di EksporLahan.ts.
+ * @param d        hasil POST /api/lahan (pusat, kapasitas, ringkasan, zona, akses, geometri isi).
+ * @param lahanGeo batas lahan; bila ada, kelilingnya digambar sebagai garis tipis di atas tanah.
+ * @param gaya     'realistis' atau 'warna'.
+ */
 export function buatModel(d: LahanResponse, lahanGeo: Polygon | null, gaya: Gaya3D = 'realistis'): THREE.Group {
     const isi = new THREE.Group();
+    // Titik nol model = pusat lahan dari server, jadi model selalu berada di sekitar (0, 0, 0).
     const p = proyeksi(d.pusat.lat, d.pusat.lng);
+    // [RUMUS] Tinggi per lantai dari server; 3,2 m bila ringkasan tidak membawanya.
     const tinggiLantai = d.ringkasan?.tinggi_lantai_m ?? 3.2;
     const lantai = Math.max(1, d.kapasitas.lantai || 1);
 
@@ -99,6 +136,7 @@ export function buatModel(d: LahanResponse, lahanGeo: Polygon | null, gaya: Gaya
     const masuk = (jenis: string, warna: string, geo: THREE.BufferGeometry) => {
         const kunci = `${jenis}|${warna}`;
         const e = ember.get(kunci) ?? { jenis, warna, geo: [] };
+        // mergeGeometries menuntut semua geometri sama-sama berindeks atau sama-sama tidak: seragamkan ke tanpa indeks.
         if (geo.index) {
             const tanpaIndeks = geo.toNonIndexed();
             geo.dispose();
@@ -117,7 +155,10 @@ export function buatModel(d: LahanResponse, lahanGeo: Polygon | null, gaya: Gaya
         const { jenis, tinggi, dasar, warna } = f.properties;
         const s = bentuk(f.geometry.coordinates, p);
         if (!s) continue;
+        // Pelat (JENIS_PELAT di lib/ekstrusi3d.ts): bidang datar setinggi 20% tinggi pelatnya (maks 16 cm), sedikit di atas tanah
+        // supaya tidak berkedip dengan tanah dan pelat yang lebih tinggi tetap tergambar di atas pelat yang lebih rendah.
         if (JENIS_PELAT.includes(jenis)) masuk(jenis, warna, datar(s, Math.min(0.16, tinggi * 0.2)));
+        // Balok lain: diekstrusi dari `dasar` sampai `tinggi` (meter); dasar > 0 untuk balok yang tidak menempel tanah.
         else masuk(jenis, warna, ekstrusi(s, tinggi - dasar, dasar));
     }
     for (const l of model.limas) {
@@ -155,12 +196,14 @@ export function buatModel(d: LahanResponse, lahanGeo: Polygon | null, gaya: Gaya
         }
     }
 
+    // Satu mesh per (jenis, warna): jumlah draw call kecil walau unitnya ratusan.
     for (const e of ember.values()) {
         const g = mergeGeometries(e.geo, false);
         e.geo.forEach((x) => x.dispose());
         if (!g) continue;
         g.computeVertexNormals();
         const kaca = e.jenis === 'kaca' || e.jenis === 'lobi';
+        // Kaca/lobi sedikit tembus pandang; pelat dan atap digambar dua sisi supaya tidak hilang saat dilihat dari bawah.
         const mat = new THREE.MeshLambertMaterial({
             color: new THREE.Color(e.warna),
             transparent: kaca,
@@ -178,7 +221,14 @@ export function buatModel(d: LahanResponse, lahanGeo: Polygon | null, gaya: Gaya
     return isi;
 }
 
+/**
+ * [FR-23] Buat pratinjau 3D interaktif di dalam `wadah` (dipanggil Components/Pratinjau3D.tsx).
+ * Menyiapkan renderer WebGL, lampu langit + matahari, tanah bundar, kamera dengan OrbitControls (putar/zoom/geser pakai tetikus),
+ * lalu menjalankan loop requestAnimationFrame sampai hancurkan() dipanggil.
+ * Efek samping: menambah <canvas> ke wadah dan memasang ResizeObserver; keduanya dilepas di hancurkan().
+ */
 export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polygon | null, gaya: Gaya3D = 'realistis'): Adegan3D {
+    // Rasio piksel dibatasi 2 supaya layar HiDPI tidak membuat GPU terlalu berat.
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0xeef1f5);
@@ -199,6 +249,7 @@ export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polyg
     const kamera = new THREE.PerspectiveCamera(45, 1, 0.5, 5000);
     const kendali = new OrbitControls(kamera, renderer.domElement);
     kendali.enableDamping = true;
+    // Kamera tidak boleh turun ke bawah tanah (sudut kutub maks sedikit di bawah 90°); jarak 10–1500 m.
     kendali.maxPolarAngle = Math.PI / 2.05;
     kendali.minDistance = 10;
     kendali.maxDistance = 1500;
@@ -207,6 +258,7 @@ export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polyg
     scene.add(isi);
     let pertama = true;
 
+    // three.js tidak membebaskan memori GPU sendiri: geometri dan bahan wajib di-dispose saat model diganti.
     const bersihkan = (g: THREE.Object3D) => {
         g.traverse((o) => {
             const m = o as THREE.Mesh;
@@ -217,6 +269,7 @@ export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polyg
         });
     };
 
+    // Ganti isi adegan dengan model baru; kamera hanya diatur pada pembangunan pertama supaya sudut pandang pengguna tidak melompat.
     const bangun = (d: LahanResponse, lahanGeo: Polygon | null, g: Gaya3D) => {
         scene.remove(isi);
         bersihkan(isi);
@@ -235,6 +288,7 @@ export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polyg
         }
     };
 
+    // Kanvas mengikuti ukuran wadah (panel bisa diubah ukurannya); rasio aspek kamera ikut diperbarui.
     const ukur = () => {
         const w = wadah.clientWidth || 1;
         const h = wadah.clientHeight || 1;
@@ -247,6 +301,7 @@ export function buatAdegan(wadah: HTMLElement, data: LahanResponse, lahan: Polyg
     ukur();
     bangun(data, lahan, gaya);
 
+    // Loop gambar tiap frame (perlu untuk efek damping OrbitControls); berhenti saat `jalan` = false.
     let jalan = true;
     const putar = () => {
         if (!jalan) return;

@@ -13,6 +13,14 @@ Nilai yang disimpan adalah angka ISPU (indeks 0-500) per parameter, persis seper
 bukan konsentrasi. Kolom: waktu (WIB), id_stasiun, nama, kota, lat, lon, pm25, pm10, o3, no2, so2, co, hc.
 
 Butuh: Python 3 (pustaka standar). Jalankan dari akar repo:  python data/scripts/rekam_ispu_klh.py
+
+[DATA] Konteks layer Kualitas Udara [FR-03]. Arsip ini didokumentasikan di data/udara/README.md (dijalankan
+otomatis dua kali sehari); per pencarian kode, belum ada seeder/controller yang membacanya. Nilai udara di
+aplikasi saat ini dari udara_satelit.py (PM2.5 satelit). Token pembaca TIDAK disimpan di repo (aturan: tanpa
+rahasia di repo); diambil ulang dari situs tiap kali jalan.
+
+[ALUR] token_publik() -> GET /apiweb/stasiun (saring Jabodetabek) -> GET /stasiun/detail/id/<id> per stasiun
+-> baris_stasiun() -> simpan() (tambah ke CSV bulanan, lewati baris yang sudah ada).
 """
 import csv
 import json
@@ -26,13 +34,15 @@ SITUS = 'https://ispu.kemenlh.go.id'
 API = SITUS + '/apiweb'
 UA = 'NalarRuang/0.1 (proyek mahasiswa IPB University)'
 KELUAR = 'data/udara/ispu_klh'
-JEDA = 2.0
+JEDA = 2.0   # detik antar-permintaan, supaya tidak membebani server KLH
+# Stasiun dianggap Jabodetabek bila nama kota/daerah apa pun di datanya memuat salah satu kata ini.
 JABODETABEK = re.compile(r'jakarta|bogor|depok|bekasi|tangerang', re.I)
 PARAMETER = ['pm25', 'pm10', 'o3', 'no2', 'so2', 'co', 'hc']
 KOLOM = ['waktu', 'id_stasiun', 'nama', 'kota', 'lat', 'lon'] + PARAMETER
 
 
 def get(url, headers=None, json_=True):
+    """GET sederhana; json_=True mengembalikan JSON hasil parse, False mengembalikan teks (HTML/JS)."""
     req = urllib.request.Request(url, headers={'User-Agent': UA, **(headers or {})})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
@@ -41,6 +51,7 @@ def get(url, headers=None, json_=True):
 
 def token_publik():
     """Token pembaca yang dipakai aplikasi peta publik, dibaca dari bundel JS-nya (berganti saat situs dirilis ulang)."""
+    # Langkah 1: cari nama bundel main.<hash>.js di HTML aplikasi; langkah 2: cari token di konfigurasi `api:{url:[...],token:"..."}`.
     html = get(SITUS + '/app/', json_=False)
     main = re.search(r'src="(main\.[0-9a-f]+\.js)"', html)
     if not main:
@@ -53,6 +64,7 @@ def token_publik():
 
 
 def nilai(x):
+    """Normalkan satu nilai ISPU (angka, teks, atau dict {'nilai': ...}) ke int; kosong/tak valid -> ''."""
     if isinstance(x, dict):
         x = x.get('nilai')
     if x in (None, '', '-', 'null'):
@@ -66,6 +78,7 @@ def nilai(x):
 def baris_stasiun(d):
     """Ubah jawaban /stasiun/detail menjadi baris per jam (hanya jam yang punya minimal satu nilai)."""
     hasil = []
+    # waktu_24 = deret 24 jam terakhir; tiap parameter punya deret sejajar <p>_24_rev dengan indeks yang sama.
     for i, waktu in enumerate(d.get('waktu_24') or []):
         b = {'waktu': waktu, 'id_stasiun': d['id_stasiun'], 'nama': d.get('nama'), 'kota': d.get('kota'),
              'lat': round(float(d['lat']), 6), 'lon': round(float(d['lon']), 6)}
@@ -78,6 +91,10 @@ def baris_stasiun(d):
 
 
 def simpan(baris):
+    """Tambahkan baris ke KELUAR/YYYY-MM.csv; kunci unik (waktu, id_stasiun) mencegah duplikat saat dijalankan berulang.
+
+    Nilai balik: jumlah baris baru yang ditulis.
+    """
     per_bulan = {}
     for b in baris:
         per_bulan.setdefault(b['waktu'][:7], []).append(b)
@@ -102,6 +119,8 @@ def simpan(baris):
 
 
 def main():
+    """Rekam satu putaran: semua stasiun Jabodetabek. Keluar dengan kode 1 bila ada stasiun gagal DAN tidak satu
+    baris pun terbaca (gagal total); token/daftar stasiun yang gagal diambil menghentikan skrip dengan galat."""
     os.makedirs(KELUAR, exist_ok=True)
     kepala = {'Authorization': 'Bearer ' + token_publik(), 'Content-Type': 'application/json'}
     stasiun = [s for s in get(API + '/stasiun', kepala)['rows'] if JABODETABEK.search(json.dumps(s))]

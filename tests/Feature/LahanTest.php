@@ -7,20 +7,37 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
+ * [FR-23] Tes Feature Uji Lahan: LahanController lewat HTTP sungguhan + PostGIS (database uji `nalarruang_test`).
+ * [API] POST /api/lahan
+ * Kode yang ikut teruji: App\Services\KapasitasLahan (tata letak kavling/unit/parkir/zona) dan
+ * App\Services\IntiGedung (ruang tangga & lift), plus kecocokan persona ([FR-09]) dan porsi rawan banjir.
+ *
  * POST /api/lahan (Uji Lahan, FR-23) di atas data uji kecil: satu kelurahan kotak di Jakarta Selatan,
  * fasilitas utama tiap persona, satu zona perumahan RDTR dengan KDB/KLB bertingkat, dan satu area rawan banjir.
+ *
+ * Daftar isi (urutan tes):
+ * - hasil dasar per tipe (rumah, kos, apartemen) dan pola tata letak
+ * - zona yang ditarik pengguna, parkir (sudut, arah, Max Run, padding), larangan, banjir, sub-layer, prioritas
+ * - isi sisa lahan, target jumlah unit, bentuk unit, inti tangga/lift, gerbang & pintu
+ * - rumah pribadi, wilayah di luar DKI (asumsi), validasi masukan (422)
  */
 class LahanTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** [DATA] Teks KDB (%) bertingkat per luas persil, meniru format atribut 'kdb_teks' RDTR DKI 2022. */
     private const KDB_R = '- Luas LP kurang dari 60 m2 : Alternatif 1 : 100, Alternatif 2 : 90, - Luas LP 60 m2 - 120 m2 : Alternatif 1 : 90, Alternatif 2 : 80,- Luas LP lebih dari 120 m2 - 240 m2: Alternatif 1 : 80, Alternatif 2 : 60,- Luas LP lebih dari 240 - 400 m2 : Alternatif 1 : 60, Alternatif 2 : 50, - Luas LP lebih dari 400 m2 : Alternatif 1 : 60, Alternatif 2 : 40';
 
+    /** [DATA] Teks KLB bertingkat per luas persil, meniru format atribut 'klb_teks' RDTR DKI 2022. */
     private const KLB_R = '- Luas LP kurang dari 60 m2 : Alternatif 1 : 1.2, Alternatif 2 : 3.6, - Luas LP 60 m2 - 120 m2 : Alternatif 1 : 0.9, Alternatif 2 : 3.2, - Luas LP lebih dari 120 m2 - 240 m2:  Alternatif 1 : 0.8,Alternatif 2 : 2.4 , - Luas LP lebih dari 240 - 400 m2: Alternatif 1 : 0.6, Alternatif 2 : 2,- Luas LP lebih dari 400 m2: Alternatif 1 : 0.6, Alternatif 2 : 1.6';
 
     /** Kotak sekitar 110 x 110 m (0,001 derajat) di dalam kelurahan uji. */
     private const LAHAN = [[106.802, -6.208], [106.803, -6.208], [106.803, -6.207], [106.802, -6.207], [106.802, -6.208]];
 
+    /**
+     * Data uji: kelurahan 'Kebon Uji' (SRID 4326), stasiun ~300 m, gerbang tol jauh, POI kopi di dalam lahan,
+     * RTH, area rawan banjir tingkat 2 di separuh barat lahan, dan zona RDTR 'R-4' yang menutup kelurahan.
+     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -54,6 +71,7 @@ class LahanTest extends TestCase
         );
     }
 
+    /** Helper: kirim POST /api/lahan dengan lahan bawaan (tipe rumah, persona commuter+zen), ditimpa $tambahan. */
     private function lahan(array $tambahan = [], array $cincin = self::LAHAN)
     {
         return $this->postJson('/api/lahan', array_merge([
@@ -63,6 +81,7 @@ class LahanTest extends TestCase
         ], $tambahan));
     }
 
+    /** Rumah tapak bawaan: KDB/KLB dari RDTR (90% / 0,9 untuk kavling 60-120 m2), pola grid, kavling 30-120, kecocokan persona dan porsi banjir +-50%. */
     public function test_rumah_tapak_menghitung_kavling_yang_muat(): void
     {
         $r = $this->lahan()->assertOk()->json();
@@ -95,6 +114,7 @@ class LahanTest extends TestCase
         $this->assertEqualsWithDelta(0.5, $r['banjir']['porsi_rawan'], 0.05);
     }
 
+    /** Kos memakai KLB alternatif 1 (parkir motor 1 per kamar); apartemen alternatif 2 (parkir mobil, komposisi studio/1br/2br). */
     public function test_kos_dan_apartemen_memakai_alternatif_yang_berbeda(): void
     {
         $kos = $this->lahan(['tipe' => 'kos'])->assertOk()->json();
@@ -125,6 +145,7 @@ class LahanTest extends TestCase
         $this->assertSame(['1br', '2br', 'studio'], $tipeUnit);
     }
 
+    /** Pola keliling/tower/wrap/koridor menghasilkan tata letak berbeda; tower = tapak kecil, lantai banyak; pola tak dikenal -> bawaan. */
     public function test_pola_mengubah_tata_letak(): void
     {
         $keliling = $this->lahan(['tipe' => 'apartemen'])->assertOk()->json();
@@ -148,6 +169,7 @@ class LahanTest extends TestCase
         $this->assertSame('keliling', $this->lahan(['tipe' => 'apartemen', 'pola' => 'grid'])->assertOk()->json('pola'));
     }
 
+    /** Zona manual (bangunan, parkir, taman) diisi masing-masing: unit hanya di zona bangunan, slot di zona parkir; jenis tak dikenal -> 422. */
     public function test_zona_yang_ditarik_pengguna_diisi_sendiri_sendiri(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -182,11 +204,13 @@ class LahanTest extends TestCase
         ]], $tambahan))->assertOk()->json();
     }
 
+    /** Helper: ambil fitur slot parkir dari geometri_kapasitas. */
     private static function slot(array $r): array
     {
         return array_values(array_filter($r['geometri_kapasitas']['features'], fn ($f) => $f['properties']['jenis'] === 'slot'));
     }
 
+    /** Sudut parkir 45 derajat membuat slot jajar genjang dan jumlah slot berbeda dari 90; nilai di luar rentang dijepit ke 30-90. */
     public function test_sudut_parkir_membuat_slot_miring_dan_mengubah_jumlahnya(): void
     {
         $tegak = $this->parkirUji();
@@ -213,6 +237,7 @@ class LahanTest extends TestCase
         $this->assertSame(90.0, (float) $this->parkirUji(['sudut_parkir' => 200])['asumsi']['sudut_parkir']);
     }
 
+    /** Arah deret parkir yang dikunci (0 / 90 derajat) menentukan orientasi slot; arah 400 ditolak 422. */
     public function test_arah_parkir_yang_dikunci_menentukan_arah_deret_slot(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -239,6 +264,7 @@ class LahanTest extends TestCase
         $this->lahan(['tipe' => 'apartemen', 'zona' => [['jenis' => 'parkir', 'arah' => 400, 'geometri' => $kotak(106.8021, -6.2079, 106.8029, -6.2071)]]])->assertStatus(422);
     }
 
+    /** Max Run (maks_baris) dan padding mengurangi jumlah slot; maks_baris 0 berarti tanpa batas. */
     public function test_max_run_menyela_deret_slot_dan_padding_menjauhkan_dari_tepi(): void
     {
         $biasa = count(self::slot($this->parkirUji()));
@@ -249,6 +275,7 @@ class LahanTest extends TestCase
         $this->assertLessThan($biasa, count(self::slot($this->parkirUji(['padding_parkir' => 3]))), 'padding mengecilkan ruang slot');
     }
 
+    /** Zona larangan menang atas bangunan: bangunan kehilangan bagian itu dan tidak ada unit di dalam kotak larangan. */
     public function test_zona_larangan_tidak_berisi_gedung_parkir_atau_taman(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -279,6 +306,7 @@ class LahanTest extends TestCase
         }
     }
 
+    /** larangan_banjir=2 membuat zona larangan otomatis (+-50% lahan) yang memotong kavling; tingkat 3 tidak ada; 9 -> 422; nomor zona terakhir. */
     public function test_larangan_banjir_otomatis_menjadi_zona_dan_memotong_pola(): void
     {
         // Area uji rawan banjir tingkat 2 menutup separuh barat lahan (lihat setUp).
@@ -315,6 +343,7 @@ class LahanTest extends TestCase
         $this->assertSame('larangan', $jenisPerId[2]);
     }
 
+    /** Sub-layer (induk=0): taman dipotong ke dalam gedung induk dan gedung kehilangan luas itu (gedung = asli - taman). */
     public function test_sub_layer_dipotong_ke_induk_dan_induk_kehilangan_bagiannya(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -338,6 +367,7 @@ class LahanTest extends TestCase
         $this->assertEqualsWithDelta($gedungAsli - $tamanSub, $luas($sub, 0), 2.0, 'gedung = gedung asli dikurangi taman');
     }
 
+    /** Prioritas lebih tinggi menyimpan bentuk utuh saat bertumpuk; total luas gedung + taman tetap sama. */
     public function test_prioritas_menentukan_zona_mana_yang_menyesuaikan_diri_saat_bertumpuk(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -366,6 +396,7 @@ class LahanTest extends TestCase
         $this->assertEqualsWithDelta($luas($lama, 0) + $luas($lama, 1), $luas($baru, 0) + $luas($baru, 1), 1.0);
     }
 
+    /** isi_sisa_taman mengisi lahan kosong dengan zona taman (gedung + taman = luas lahan, KDH naik); rumah tapak mengabaikannya. */
     public function test_isi_sisa_lahan_dengan_taman(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -389,6 +420,7 @@ class LahanTest extends TestCase
         $this->assertCount(1, $rumah['zona']['features']);
     }
 
+    /** isi_sisa='rekomendasi': parkir otomatis bila kebutuhan parkir kurang (dekat gerbang), sisanya taman; pilihan tak sah -> 422. */
     public function test_rekomendasi_isi_lahan_kosong_menjadi_parkir_bila_kurang_lalu_taman(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -405,7 +437,7 @@ class LahanTest extends TestCase
         // Zona pengguna + taman sisa + parkir otomatis menutup seluruh lahan.
         $this->assertEqualsWithDelta($r['luas_m2'], array_sum(array_column($z, 'luas_m2')), 10.0);
 
-        // Lebih dekat ke gerbang: parkir otomatis berada di sisi gerbang (barat).
+        // Lebih dekat ke gerbang: parkir otomatis berada di sisi gerbang (timur, x = 106.8030 adalah tepi timur lahan).
         $g = $this->lahan(['tipe' => 'apartemen', 'zona' => [$gedung], 'isi_sisa' => 'rekomendasi', 'akses' => [['jenis' => 'gerbang', 'titik' => [106.8030, -6.2073]]]])->assertOk()->json();
         $parkir = collect($g['zona']['features'])->first(fn ($f) => $f['properties']['isi_otomatis'] ?? false);
         $this->assertNotNull($parkir);
@@ -423,6 +455,7 @@ class LahanTest extends TestCase
         $this->assertCount(2, $taman['zona']['features']);
     }
 
+    /** [RUMUS] Target kos kecil: jumlah persis, 1 lantai, denah dipangkas; target di atas kapasitas dicapai dengan mengecilkan kamar. */
     public function test_target_jumlah_kos_mengatur_lantai_dan_memotong_tepat(): void
     {
         $dasar = $this->lahan(['tipe' => 'kos'])->assertOk()->json();
@@ -458,6 +491,7 @@ class LahanTest extends TestCase
         $this->assertLessThan(12.0, $kecilkan['asumsi']['luas_kamar']);
     }
 
+    /** [POSTGIS] Unit kos/apartemen tetap persegi panjang seukuran (cek ST_Area vs ST_OrientedEnvelope di UTM 32748), juga di zona miring. */
     public function test_kamar_kos_dan_unit_apartemen_berbentuk_persegi_panjang_tetap(): void
     {
         // Zona miring (trapesium) dan pola keliling: unit yang tidak muat utuh dibuang, bukan dipotong menjadi bentuk lain.
@@ -491,6 +525,7 @@ class LahanTest extends TestCase
         }
     }
 
+    /** [POSTGIS] Pola grid kos: lebih dari dua deret kamar dan semua kamar menempel koridor (ST_DWithin 0,5 m); KDB tetap dihormati. */
     public function test_pola_grid_kos_mengisi_blok_dengan_deret_kamar_dan_koridor(): void
     {
         $keliling = $this->lahan(['tipe' => 'kos'])->assertOk()->json();
@@ -518,6 +553,7 @@ class LahanTest extends TestCase
         $this->assertNotSame($keliling['kapasitas']['unit_per_lantai'], $grid['kapasitas']['unit_per_lantai']);
     }
 
+    /** [RUMUS] Target apartemen: jumlah persis dengan lantai = ceil(target / unit per lantai); parkir dan komposisi mengikuti target. */
     public function test_target_jumlah_apartemen_memakai_lantai_paling_sedikit_yang_cukup(): void
     {
         $dasar = $this->lahan(['tipe' => 'apartemen'])->assertOk()->json();
@@ -540,6 +576,7 @@ class LahanTest extends TestCase
         $this->assertSame(count($unit), $r['kapasitas']['unit_per_lantai']);
     }
 
+    /** Target kos besar: kamar dikecilkan (min 6 m2); bila kunci_ukuran, kamar tetap 12 m2, target tidak tercapai dan dicatat. */
     public function test_target_jumlah_kos_mengecilkan_kamar_atau_berhenti_bila_ukuran_dikunci(): void
     {
         $dasar = $this->lahan(['tipe' => 'kos'])->assertOk()->json();
@@ -560,6 +597,7 @@ class LahanTest extends TestCase
         $this->assertStringContainsString('tidak muat', implode(' ', $kunci['catatan']));
     }
 
+    /** Target rumah: kavling dilebarkan (target kecil) atau dipersempit sampai 4 m (target besar); kunci_ukuran menahan 6 m. */
     public function test_target_jumlah_rumah_menyesuaikan_lebar_kavling(): void
     {
         $dasar = $this->lahan()->assertOk()->json();
@@ -585,6 +623,7 @@ class LahanTest extends TestCase
         $this->assertFalse($kunci['target']['tercapai']);
     }
 
+    /** Validasi target: 0, > 50000, bukan angka, atau tanpa jumlah -> 422; tanpa target, kunci 'target' bernilai null. */
     public function test_target_jumlah_tidak_sah_ditolak(): void
     {
         $this->lahan(['tipe' => 'kos', 'target' => ['jumlah' => 0]])->assertStatus(422);
@@ -595,6 +634,7 @@ class LahanTest extends TestCase
         $this->assertNull($this->lahan(['tipe' => 'kos'])->assertOk()->json('target'));
     }
 
+    /** Validasi induk zona: induk diri sendiri, tidak ada, atau berputar -> 422; induk sah -> 200. */
     public function test_induk_zona_tidak_sah_ditolak(): void
     {
         $kotak = fn (float $x0, float $y0, float $x1, float $y1) => ['type' => 'Polygon', 'coordinates' => [[[$x0, $y0], [$x1, $y0], [$x1, $y1], [$x0, $y1], [$x0, $y0]]]];
@@ -606,7 +646,11 @@ class LahanTest extends TestCase
         $this->lahan(['tipe' => 'apartemen', 'zona' => [$z(null), $z(0)]])->assertOk();           // sah
     }
 
-    /** @return list<array<string, mixed>> properti fitur inti tangga/lift */
+    /**
+     * Helper: ambil properti fitur inti berfungsi lift/tangga dari geometri_kapasitas.
+     *
+     * @return list<array<string, mixed>> properti fitur inti tangga/lift
+     */
     private static function inti(array $r): array
     {
         return array_values(array_map(
@@ -615,6 +659,7 @@ class LahanTest extends TestCase
         ));
     }
 
+    /** IntiGedung: apartemen punya lift + tangga dari slot unit, kos bertingkat tangga saja, kos 1 lantai tanpa inti; lift dekat lobi pintu. */
     public function test_gedung_bertingkat_punya_ruang_tangga_dan_lift_dari_slot_unit(): void
     {
         // Apartemen: inti utama lift + tangga, mengambil slot unit (tidak dihitung sebagai unit).
@@ -648,6 +693,7 @@ class LahanTest extends TestCase
         $this->assertLessThan(25, hypot(($c[0] - $pintu[0]) * 110400, ($c[1] - $pintu[1]) * 110574), 'lift dekat lobi');
     }
 
+    /** Pin inti manual: hanya tangga yang dipindah bergeser, jumlah unit sama, unit >20 m dari tangga diperingatkan; masukan rusak -> 422. */
     public function test_lift_dan_tangga_bisa_dipindah_manual_tanpa_mengubah_yang_lain(): void
     {
         $dasar = $this->lahan(['tipe' => 'apartemen'])->assertOk()->json();
@@ -690,6 +736,7 @@ class LahanTest extends TestCase
         $this->lahan(['tipe' => 'rumah', 'inti' => $pin])->assertOk();
     }
 
+    /** Target unit kecil memangkas gedung, tetapi inti lift utama tidak ikut terpangkas. */
     public function test_target_unit_memangkas_gedung_tetapi_inti_utama_tetap_ada(): void
     {
         $dasar = $this->lahan(['tipe' => 'apartemen'])->assertOk()->json();
@@ -701,6 +748,7 @@ class LahanTest extends TestCase
         $this->assertSame(count($inti), $r['kapasitas']['inti']['tangga']);
     }
 
+    /** Gerbang ditempel ke tepi lahan dan membuat jalan akses, pintu membuat lobi; lebar/panjang bisa diatur; jenis 'jendela' -> 422. */
     public function test_gerbang_dan_pintu_mengubah_tata_letak(): void
     {
         $tanpa = $this->lahan(['tipe' => 'apartemen'])->assertOk()->json();
@@ -760,6 +808,7 @@ class LahanTest extends TestCase
         $this->lahan(['tipe' => 'kos', 'akses' => [['jenis' => 'jendela', 'titik' => [106.8025, -6.208]]]])->assertStatus(422);
     }
 
+    /** Tipe pribadi: tepat satu rumah (tapak = luas / lantai), carport sebanyak mobil, kolam, taman, halaman, pagar; tanpa luas -> rekomendasi. */
     public function test_rumah_pribadi_satu_rumah_dengan_carport_kolam_taman_halaman_dan_pagar(): void
     {
         $r = $this->lahan(['tipe' => 'pribadi', 'asumsi' => ['luas_bangunan' => 300, 'lantai' => 2, 'mobil' => 2, 'kolam' => 40]])->assertOk()->json();
@@ -797,6 +846,7 @@ class LahanTest extends TestCase
         $this->assertEqualsWithDelta($polos['kapasitas']['pribadi']['rekomendasi_luas_bangunan'], $polos['kapasitas']['luas_lantai_m2'], 25);
     }
 
+    /** Rumah pribadi melebihi KDB ditandai pelanggaran; zona bangunan sempit -> tidak_muat dicatat; pola tengah + gerbang/pintu. */
     public function test_rumah_pribadi_melebihi_kdb_ditandai_dan_tidak_muat_dicatat(): void
     {
         // Lahan kecil ± 3.000 m² (KDB RDTR alternatif 1 = 60%), zona bangunan sendiri seluas lahan, rumah 1 lantai 2.500 m²:
@@ -828,6 +878,7 @@ class LahanTest extends TestCase
         $this->assertSame(['gerbang', 'pintu'], array_column(array_column($tengah['akses']['features'], 'properties'), 'jenis'));
     }
 
+    /** [CADANGAN] Tanpa data zonasi RDTR (mis. di luar DKI): intensitas memakai asumsi dan dicatat. */
     public function test_di_luar_dki_memakai_asumsi(): void
     {
         DB::table('fitur_peta')->where('layer_id', 'zonasi')->delete();
@@ -838,6 +889,7 @@ class LahanTest extends TestCase
         $this->assertStringContainsString('asumsi', implode(' ', $r['catatan']));
     }
 
+    /** Validasi lahan: poligon menyilang, terlalu kecil, di luar wilayah, atau tipe tak dikenal -> 422. */
     public function test_lahan_tidak_sah_ditolak(): void
     {
         // Garis batas menyilang (bentuk dasi kupu-kupu).

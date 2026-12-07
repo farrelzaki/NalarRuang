@@ -1,5 +1,46 @@
 <?php
 
+/*
+ * =====================================================================================================================
+ * LahanController — [FR-23] Uji Lahan, [API] POST /api/lahan
+ * =====================================================================================================================
+ *
+ * PERAN: pengguna menggambar batas lahan di peta, memilih tipe bangunan (rumah tapak / rumah pribadi / kos / apartemen),
+ * lalu server menghitung "berapa yang muat di sini": luas, zona RDTR, risiko banjir, kecocokan persona, kapasitas
+ * (jumlah kavling/kamar/unit, lantai, parkir) beserta geometri tata letaknya untuk digambar 2D/3D di peta.
+ *
+ * DIPANGGIL OLEH (dicek dengan Grep):
+ *   - routes/api.php            : Route::post('/lahan', LahanController::class)  (controller satu aksi, __invoke)
+ *   - resources/js/lib/api.ts   : api.lahan(badan, signal)  ->  dipanggil dari resources/js/Pages/Peta.tsx
+ *   - tests/Feature/LahanTest.php
+ *
+ * [ALUR] klik/gambar lahan di peta (Map/GambarLahan.ts, Components/PanelLahan.tsx) -> Peta.tsx -> api.ts POST /api/lahan
+ *        -> __invoke(): validasi -> cek geometri (PostGIS) -> wilayah -> zonasi/intensitas/banjir/persona
+ *        -> keUtm() -> hitungDenganTarget() -> rumah()/pribadi()/bangunan() -> ringkasan + catatan -> JSON
+ *        -> klien menggambar kavling/unit/slot/zona (PetaMapLibre/PetaExplorer, Lahan3D).
+ *
+ * [POSTGIS] KONVENSI SRID: masukan dan keluaran GeoJSON dalam EPSG:4326 (derajat). Semua hitungan jarak/luas dalam meter
+ *   dilakukan setelah ST_Transform ke UTM zona 48S (EPSG:32748), atau dengan cast ::geography. Antar-fungsi pembantu,
+ *   geometri dipertukarkan sebagai teks EWKT UTM ("SRID=32748;POLYGON(...)").
+ *
+ * KEAMANAN SQL: angka hasil hitungan PHP disisipkan ke SQL lewat self::n() (sprintf %.6F, pasti angka); teks dan
+ *   GeoJSON dari pengguna selalu lewat binding '?'. Logika murni (aturan KDB/KLB, parkir, asumsi) ada di
+ *   App\Services\KapasitasLahan dan App\Services\IntiGedung; controller ini fokus ke geometri PostGIS.
+ *
+ * DAFTAR ISI (cari dengan Ctrl+F "[BAGIAN]"):
+ *   [BAGIAN] Konstanta & state per permintaan
+ *   [BAGIAN] Endpoint utama __invoke
+ *   [BAGIAN] Target jumlah (hitungDenganTarget, pangkasGedung)
+ *   [BAGIAN] Analisis lokasi: zonasi, intensitas, banjir, persona
+ *   [BAGIAN] Grid petak (kavling & slot parkir)
+ *   [BAGIAN] Pembantu geometri UTM
+ *   [BAGIAN] Zona pengguna, larangan banjir, rekomendasi parkir
+ *   [BAGIAN] Akses: gerbang kendaraan dan pintu gedung
+ *   [BAGIAN] Rumah tapak
+ *   [BAGIAN] Rumah pribadi
+ *   [BAGIAN] Kos dan apartemen (gedung berkoridor, inti tangga/lift, parkir)
+ */
+
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
@@ -24,14 +65,18 @@ use Illuminate\Support\Facades\DB;
  */
 class LahanController extends Controller
 {
+    // ===== [BAGIAN] Konstanta & state per permintaan =====
+
     /** Batas luas lahan (m²): minimal satu persil kecil, maksimal 20 ha supaya grid kavling tetap ringan. */
     public const LUAS_MIN = 30;
 
+    /** 200.000 m² = 20 ha. Klien memakai batas yang sama (resources/js/lib/batasLahan.ts). */
     public const LUAS_MAKS = 200000;
 
     /** Batas jumlah titik sudut poligon. */
     private const TITIK_MAKS = 200;
 
+    /** [POSTGIS] SRID UTM zona 48S (satuan meter) untuk semua hitungan luas/jarak/buffer di Jabodetabek. */
     private const UTM = 32748;
 
     /** Paling banyak zona yang bisa ditarik sendiri. */
@@ -40,6 +85,7 @@ class LahanController extends Controller
     /** Area larangan bangun dari area banjir (EWKT UTM) untuk permintaan yang sedang dihitung; null = tidak dipakai. */
     private ?string $laranganOtomatis = null;
 
+    // Catatan: dua docblock di bawah ini menjelaskan properti yang sama; yang kedua (dengan 'rekomendasi') yang terbaru.
     /** Isi sisa lahan yang tidak tertutup zona mana pun dengan taman (hanya kos dan apartemen; rumah tapak memakai sisa sebagai jalan). */
     /** Isi lahan kosong di luar zona pengguna: 'rekomendasi' (parkir bila kurang, sisanya taman), 'taman', atau null. */
     private ?string $isiSisa = null;
@@ -50,12 +96,37 @@ class LahanController extends Controller
     /** Jumlah pin `inti[]` yang dilewati karena jauh dari gedung pada perhitungan terakhir. */
     private int $intiLewat = 0;
 
+    /**
+     * Dependensi disuntik oleh service container Laravel.
+     *
+     * @param  PersonaScoring  $skor  aturan kecocokan persona per wilayah dan teks kesimpulan ([FR-09], [FR-17])
+     * @param  KapasitasLahan  $kapasitas  logika murni kapasitas: asumsi, KDB/KLB, jumlah lantai, kebutuhan parkir ([RUMUS])
+     */
     public function __construct(private PersonaScoring $skor, private KapasitasLahan $kapasitas)
     {
     }
 
+    // ===== [BAGIAN] Endpoint utama __invoke =====
+
+    /**
+     * [API] POST /api/lahan — [FR-23] Uji Lahan. Satu-satunya aksi publik controller ini.
+     *
+     * Langkah:
+     *   1. Validasi badan permintaan (geometri lahan, tipe, asumsi, pola, zona/akses/inti buatan pengguna, target, persona).
+     *   2. Siapkan state per permintaan (isiSisa, intiManual, larangan banjir) dan normalisasi zona pengguna.
+     *   3. [POSTGIS] Cek poligon sah + luas/keliling (geography, m²/m) + titik di dalam lahan; tolak 422 bila tidak sah/luas di luar batas.
+     *   4. Cari kelurahan (tabel `wilayah`) yang memuat titik itu; di luar Jabodetabek -> 422.
+     *   5. Analisis lokasi: zonasi RDTR, intensitas KDB/KLB/KDH, porsi banjir, kecocokan persona.
+     *   6. Hitung tata letak di UTM (hitungDenganTarget) lalu ringkasan kepatuhan KDB/KLB/KDH/parkir.
+     *   7. Susun catatan peringatan dan kembalikan JSON (bentuk respons: LahanResponse di resources/js/types/index.d.ts).
+     *
+     * [BR-6] Persona hanya dipakai untuk menyusun `kesimpulan` di respons ini; tidak disimpan ke basis data.
+     *
+     * @return JsonResponse 200 berisi hasil, atau 422 berisi `message` bila lahan tidak bisa diuji
+     */
     public function __invoke(Request $request): JsonResponse
     {
+        // Validasi Laravel: gagal -> otomatis 422 dengan daftar error per kolom.
         $request->validate([
             'geometri' => 'required|array',
             'geometri.type' => 'required|in:Polygon',
@@ -110,14 +181,19 @@ class LahanController extends Controller
         ]);
 
         $tipe = (string) $request->input('tipe');
+        // State per permintaan disimpan di properti supaya fungsi pembantu (potongManual, pasangInti) bisa membacanya.
+        // isi_sisa_taman (lama) setara isi_sisa = 'taman'; rumah tapak tidak memakai isi sisa (sisa lahan = jalan).
         $isiSisa = $request->input('isi_sisa') ?? ($request->boolean('isi_sisa_taman') ? 'taman' : null);
         $this->isiSisa = $tipe !== 'rumah' && is_string($isiSisa) ? $isiSisa : null;
         $this->laranganOtomatis = null;
         $this->intiLewat = 0;
+        // Pin lift/tangga manual hanya berlaku untuk gedung bertingkat (kos/apartemen), bukan rumah tapak/pribadi.
         $this->intiManual = is_array($request->input('inti')) && $tipe !== 'rumah' && $tipe !== 'pribadi'
             ? array_map(fn ($p) => ['fungsi' => (string) $p['fungsi'], 'lng' => (float) $p['titik'][0], 'lat' => (float) $p['titik'][1]], array_values((array) $request->input('inti')))
             : null;
+        // Pola tidak dikenal untuk tipe ini diganti pola bawaan oleh KapasitasLahan::polaSah.
         $pola = KapasitasLahan::polaSah($tipe, $request->input('pola'));
+        // $manual = zona yang ditarik pengguna (null = zona dibuat otomatis dari pola). Geometri disimpan sebagai teks GeoJSON.
         $manual = null;
         if (is_array($request->input('zona')) && $request->input('zona') !== []) {
             $manual = [];
@@ -130,11 +206,14 @@ class LahanController extends Controller
                     'arah' => isset($z['arah']) && is_numeric($z['arah']) ? fmod((float) $z['arah'], 180.0) : null,
                 ];
             }
+            // Rantai induk sub-layer harus menunjuk zona lain yang ada dan tidak berputar (A induk B, B induk A).
             if (! self::indukSah($manual)) {
                 return response()->json(['message' => 'Sub-layer zona tidak sah: induk harus zona lain di daftar yang sama dan tidak boleh berputar.'], 422);
             }
         }
+        // [BR-6] Persona sesi klien hanya disaring ke daftar persona sah; tidak disimpan di mana pun.
         $persona = array_values(array_intersect((array) $request->input('persona', []), PersonaScoring::PERSONA));
+        // [RUMUS] Asumsi pengguna digabung dengan asumsi bawaan per tipe (lebar kavling, luas kamar, sempadan, dst.).
         $asumsi = $this->kapasitas->asumsi($tipe, (array) $request->input('asumsi', []));
         // Hanya cincin luar yang dipakai: lahan yang digambar tidak punya lubang. Cincin ditutup bila belum.
         $cincin = array_map(fn ($t) => [(float) $t[0], (float) $t[1]], (array) $request->input('geometri.coordinates.0'));
@@ -143,6 +222,11 @@ class LahanController extends Controller
         }
         $geojson = (string) json_encode(['type' => 'Polygon', 'coordinates' => [$cincin]]);
 
+        // [POSTGIS] Satu query untuk memeriksa lahan:
+        //   - ST_IsValid: poligon tidak boleh menyilang diri sendiri;
+        //   - ST_Area/ST_Perimeter pada ::geography -> luas m² dan keliling m langsung di elipsoid (tanpa proyeksi);
+        //   - ST_PointOnSurface: titik yang PASTI di dalam poligon (berbeda dengan centroid yang bisa jatuh di luar bentuk L/U),
+        //     dipakai untuk mencari kelurahan. Dihitung hanya bila poligon sah supaya tidak error.
         $lahan = 'ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)';
         $cek = DB::selectOne(
             "SELECT ST_IsValid(g) AS valid, ST_Area(g::geography) AS luas, ST_Perimeter(g::geography) AS keliling,
@@ -163,6 +247,8 @@ class LahanController extends Controller
             return response()->json(['message' => 'Lahan terlalu luas. Uji Lahan dibatasi sampai 20 hektare.'], 422);
         }
 
+        // [POSTGIS] Kelurahan yang memuat titik lahan (ST_Contains, EPSG:4326). Tabel `wilayah` hanya berisi Jabodetabek,
+        // jadi tidak ketemu = di luar cakupan (SRS: analisis di luar Jabodetabek di luar cakupan).
         $wilayah = DB::selectOne(
             'SELECT id, nama, kecamatan, kota, kualitas_udara FROM wilayah WHERE ST_Contains(geom, ST_SetSRID(ST_MakePoint(?, ?), 4326)) LIMIT 1',
             [(float) $cek->lng, (float) $cek->lat],
@@ -171,12 +257,15 @@ class LahanController extends Controller
             return response()->json(['message' => 'Lahan ini di luar Jabodetabek, jadi belum bisa diuji.'], 422);
         }
 
+        // [ALUR] Analisis lokasi (semua query PostGIS di fungsi masing-masing, lihat [BAGIAN] Analisis lokasi).
         $zonasi = $this->zonasi($geojson, $luas);
         $intensitas = $this->intensitas($tipe, $zonasi, $asumsi, $luas);
         $banjir = $this->banjir($geojson, $luas);
         [$cocok, $terdekat, $jumlah] = $this->persona($geojson, $wilayah->kualitas_udara);
 
+        // [POSTGIS] Dari sini geometri lahan dipakai dalam UTM 48S (meter) untuk menata kavling/unit/parkir.
         $lahanUtm = $this->keUtm($geojson);
+        // Opsional: area rawan banjir InaRISK (tingkat >= nilai ini) otomatis jadi zona larangan bangun.
         if ($request->filled('larangan_banjir')) {
             $this->laranganOtomatis = $this->laranganBanjir($geojson, (int) $request->input('larangan_banjir'));
         }
@@ -200,12 +289,16 @@ class LahanController extends Controller
         $target = $request->filled('target.jumlah')
             ? ['jumlah' => (int) $request->input('target.jumlah'), 'kunci_ukuran' => $request->boolean('target.kunci_ukuran')]
             : null;
+        // [ALUR] Inti perhitungan: tata letak + kapasitas sesuai tipe (rumah/pribadi/kos/apartemen), dengan target bila ada.
         [$kapasitas, $geometri, $zona, $luasTaman, $aksesFc, $asumsi, $infoTarget] = $this->hitungDenganTarget($tipe, $lahanUtm, $luas, $asumsi, $intensitas, $pola, $manual, $akses, $target);
+        // [RUMUS] Ringkasan kepatuhan: tapak vs KDB, luas lantai vs KLB, taman vs KDH, slot parkir vs kebutuhan
+        // (aturannya di KapasitasLahan::ringkasan; `pelanggaran` berisi kunci aturan yang dilanggar).
         $ringkasan = KapasitasLahan::ringkasan(
             $tipe, $luas, (float) $kapasitas['luas_tapak_m2'], (float) $kapasitas['luas_lantai_m2'], $luasTaman,
             (int) $kapasitas['lantai'], (float) $intensitas['kdb'], (float) $intensitas['klb'], $intensitas['kdh'], $kapasitas['parkir'] ?? null,
         );
 
+        // Catatan = peringatan teks untuk pengguna (diterjemahkan di klien lewat teksServer()). Urutannya = urutan tampil.
         $catatan = [];
         if ($zonasi && $zonasi['bukan_hunian']) {
             $catatan[] = "Sebagian besar lahan berada di {$zonasi['zona']} menurut RDTR DKI 2022, bukan zona hunian. Estimasi hanya ilustrasi.";
@@ -228,6 +321,7 @@ class LahanController extends Controller
         if ($this->intiLewat > 0) {
             $catatan[] = "{$this->intiLewat} posisi lift/tangga di luar gedung dilewati.";
         }
+        // [RUMUS] Ambang peringatan banjir: >= 25% luas lahan di area rawan InaRISK.
         if ($banjir['porsi_rawan'] >= 0.25) {
             $catatan[] = 'Sekitar '.(int) round($banjir['porsi_rawan'] * 100).'% lahan berada di area rawan tergenang (InaRISK).';
         }
@@ -240,6 +334,8 @@ class LahanController extends Controller
         }
         $catatan[] = 'Estimasi indikatif dari aturan sederhana, bukan rancangan tapak atau izin bangunan.';
 
+        // [API] Bentuk respons POST /api/lahan (kontrak di docs/SISTEM.md bagian 2; tipe TS: LahanResponse).
+        // Semua geometri (geometri_kapasitas, zona, akses) berupa GeoJSON FeatureCollection EPSG:4326.
         return response()->json([
             'luas_m2' => round($luas, 1),
             'keliling_m' => round((float) $cek->keliling, 1),
@@ -257,6 +353,7 @@ class LahanController extends Controller
             'match' => $cocok,
             'terdekat' => $terdekat,
             'jumlah_fasilitas' => $jumlah,
+            // [FR-17] Auto-summary per persona yang dipilih sesi.
             'kesimpulan' => array_map(fn ($p) => $this->skor->kesimpulanWilayah($p, $cocok[$p]), $persona),
             'tipe' => $tipe,
             'pola' => $pola,
@@ -273,8 +370,10 @@ class LahanController extends Controller
         ]);
     }
 
+    // ===== [BAGIAN] Target jumlah (hitungDenganTarget, pangkasGedung) =====
+
     /**
-     * Hitung tata letak; bila ada target jumlah, ulangi dengan asumsi yang disesuaikan (paling banyak 3 kali tambahan) sampai jumlahnya
+     * [FR-23] [RUMUS] Hitung tata letak; bila ada target jumlah, ulangi dengan asumsi yang disesuaikan (paling banyak 5 putaran tambahan) sampai jumlahnya
      * muat, lalu potong kelebihannya supaya jumlahnya persis. Tanpa target, satu kali hitung seperti biasa.
      *
      * @param  array<string, mixed>  $asumsi
@@ -284,6 +383,7 @@ class LahanController extends Controller
      */
     private function hitungDenganTarget(string $tipe, string $lahanUtm, float $luas, array $asumsi, array $intensitas, string $pola, ?array $manual, array $akses, ?array $target): array
     {
+        // Satu kali hitung tata letak untuk asumsi $a; dispatch per tipe bangunan (kos & apartemen -> bangunan()).
         $hitung = fn (array $a): array => match ($tipe) {
             'rumah' => $this->rumah($lahanUtm, $luas, $a, $intensitas, $pola, $manual, $akses),
             'pribadi' => $this->pribadi($lahanUtm, $luas, $a, $intensitas, $pola, $manual, $akses),
@@ -308,6 +408,8 @@ class LahanController extends Controller
         $catat();
 
         if ($tipe === 'rumah') {
+            // Rumah tapak: jumlah kavling diatur dengan mengubah lebar kavling (pencarian bertahap dengan batas bawah/atas
+            // $lo/$hi di KapasitasLahan::lebarKavlingBerikut), paling banyak 5 putaran. Bila ukuran dikunci, tidak diubah.
             if (! $target['kunci_ukuran']) {
                 $lo = $hi = null;
                 for ($i = 0; $i < 5; $i++) {
@@ -340,6 +442,7 @@ class LahanController extends Controller
         }
 
         [$kapasitas, $geometri, $zona, $luasTaman, $aksesFc] = $hasil;
+        // $maks = kapasitas maksimum pada pengaturan ini (untuk catatan "target tidak muat; maksimum N").
         $ada = (int) $kapasitas['jumlah'];
         $tercapai = $ada >= $diminta;
         $maks = $ada;
@@ -363,6 +466,7 @@ class LahanController extends Controller
             } else {
                 // Denah = satu lantai tipikal: unit per lantai dibagi rata (lantai lebih dulu), unit sisanya, koridor, dan inti
                 // yang tidak lagi melayani unit dihapus dari peta, lalu tapak dan luas lantai mengikuti gedung yang lebih pendek.
+                // [RUMUS] unit per lantai = ceil(target / jumlah lantai).
                 $lantai = max(1, (int) $kapasitas['lantai']);
                 $perLantai = (int) ceil($diminta / $lantai);
                 [$geometri, $berkurang] = $this->pangkasGedung($tipe, $geometri, $perLantai);
@@ -392,6 +496,7 @@ class LahanController extends Controller
             }
         }
 
+        // Ukuran yang akhirnya dipakai setelah penyesuaian target (dikirim ke klien sebagai target.ukuran).
         $ukuran = match ($tipe) {
             'rumah' => ['nama' => 'lebar_kavling', 'nilai' => (float) $asumsi['lebar_kavling']],
             'kos' => ['nama' => 'luas_kamar', 'nilai' => (float) $asumsi['luas_kamar']],
@@ -409,7 +514,13 @@ class LahanController extends Controller
         ]];
     }
 
-    /** Ringkasan inti tangga/lift dari fitur gedung (sama dengan IntiGedung::ringkas). @param list<array<string, mixed>> $fitur */
+    /**
+     * Ringkasan inti tangga/lift dari fitur gedung (sama dengan IntiGedung::ringkas). Dipakai setelah pangkasGedung,
+     * karena inti yang tidak lagi menempel unit sudah dihapus. Setiap inti dihitung sebagai satu tangga; inti ber-fungsi lift
+     * juga menambah hitungan lift.
+     *
+     * @param list<array<string, mixed>> $fitur
+     */
     private static function hitungInti(array $fitur): array
     {
         $hasil = ['lift' => 0, 'tangga' => 0, 'slot' => 0];
@@ -454,6 +565,8 @@ class LahanController extends Controller
             }
         }
         if ($utama !== null) {
+            // [POSTGIS] Urutkan unit menurut jarak (meter, UTM) ke inti utama. json_array_elements_text WITH ORDINALITY
+            // membuka larik GeoJSON unit menjadi baris bernomor 1..n, jadi hasilnya bisa dipetakan balik ke indeks $unit.
             $urut = DB::select(
                 "WITH c AS (SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326), {$utm}) AS g)
                  SELECT x.i FROM json_array_elements_text(?::json) WITH ORDINALITY AS x(e, i), c
@@ -467,7 +580,8 @@ class LahanController extends Controller
         $lebarKoridor = self::n(KapasitasLahan::LEBAR_KORIDOR[$tipe] + 0.5);
         $jarakInti = self::n(KapasitasLahan::LEBAR_KORIDOR[$tipe] + 1.0);
 
-        // Luas unit yang dibuang dan gabungan unit yang disimpan (UTM), sekali jalan.
+        // [POSTGIS] Luas unit yang dibuang dan gabungan unit yang disimpan (UTM), sekali jalan.
+        // $tanda membuat deretan placeholder "ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326), 32748)" sebanyak isi daftar.
         $tanda = fn (array $daftar) => implode(',', array_fill(0, count($daftar), 'ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326), '.$utm.')'));
         $r = DB::selectOne(
             'SELECT (SELECT COALESCE(sum(ST_Area(g)), 0) FROM unnest(ARRAY['.$tanda($buang).']) AS g) AS luas_buang,
@@ -482,6 +596,9 @@ class LahanController extends Controller
             if (! in_array($jenis, ['koridor', 'inti', 'void'], true) || $i === $utama) {
                 continue;
             }
+            // [POSTGIS] Per fitur pendukung: koridor dipotong ke penyangga unit tersisa (ST_Buffer + ST_Intersection);
+            // inti dipertahankan bila masih dalam jarak $jarakInti m (ST_DWithin, UTM); void selalu dibuang (POLYGON EMPTY).
+            // `hilang` = luas yang hilang (m²), mengurangi tapak gedung.
             $g = DB::selectOne(
                 "WITH a AS (SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(?), 4326), {$utm}) AS g),
                       s AS (SELECT ST_GeomFromEWKT(?) AS g),
@@ -506,14 +623,18 @@ class LahanController extends Controller
         return [$geometri, $berkurang];
     }
 
+    // ===== [BAGIAN] Analisis lokasi: zonasi, intensitas, banjir, persona =====
+
     /**
-     * Zona RDTR yang paling luas menutupi lahan (hanya DKI). Teks KDB/KLB bertingkat dibaca dari *_teks
+     * [DATA] Zona RDTR yang paling luas menutupi lahan (hanya DKI). Teks KDB/KLB bertingkat dibaca dari *_teks
      * (disimpan DataNyataSeeder); angka tunggal dari kdb/klb.
      *
      * @return array{zona: string, subzona: ?string, porsi: float, kdb: ?float, klb: ?float, kdb_teks: ?string, klb_teks: ?string, bukan_hunian: bool}|null
      */
     private function zonasi(string $geojson, float $luas): ?array
     {
+        // [POSTGIS] Poligon zonasi (fitur_peta, layer 'zonasi') yang bersinggungan dengan lahan (ST_Intersects memakai
+        // indeks GIST), diurut menurut luas irisan dalam m² (ST_Intersection lalu ::geography); ambil yang terbesar.
         $z = DB::selectOne(
             "WITH l AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g)
              SELECT f.atribut->>'zona' AS zona, f.atribut->>'kode_subzona' AS subzona,
@@ -530,6 +651,7 @@ class LahanController extends Controller
             return null;
         }
 
+        // Zona yang tidak untuk hunian -> estimasi hanya ilustrasi (memunculkan catatan di __invoke).
         $bukanHunian = in_array($z->zona, [
             'Zona Badan Air', 'Zona Pertahanan dan Keamanan', 'Zona Transportasi', 'Zona Hutan Lindung',
             'Zona Ekosistem Mangrove', 'Zona Pembangkit Tenaga Listrik', 'Zona Perlindungan Setempat', 'Zona Konservasi',
@@ -550,7 +672,9 @@ class LahanController extends Controller
     }
 
     /**
-     * KDB (%) dan KLB yang dipakai. Luas persil: satu kavling untuk rumah tapak, seluruh lahan untuk kos/apartemen.
+     * [RUMUS] KDB (%) dan KLB yang dipakai. Urutan sumber: angka tunggal RDTR -> teks bertingkat RDTR (dibaca
+     * KapasitasLahan::intensitas menurut luas persil dan Alternatif 1/2) -> [CADANGAN] ASUMSI_INTENSITAS per tipe.
+     * Luas persil: satu kavling untuk rumah tapak, seluruh lahan untuk kos/apartemen.
      *
      * KDH (%) hanya dari RDTR; di luar DKI null (tidak diperiksa).
      *
@@ -568,6 +692,7 @@ class LahanController extends Controller
             $klb = $zonasi['klb'] ?? KapasitasLahan::intensitas($zonasi['klb_teks'], $persil, $alt);
         }
 
+        // Hanya bila KDB dan KLB sama-sama didapat dari RDTR; bila salah satu kosong, keduanya memakai asumsi.
         $dariZona = $kdb !== null && $klb !== null;
 
         return [
@@ -580,9 +705,17 @@ class LahanController extends Controller
         ];
     }
 
-    /** @return array{porsi_rawan: float, tingkat_maks: ?int, genangan_2020: bool} */
+    /**
+     * [FR-03] [DATA] Risiko banjir lahan (layer Historis & Risiko): porsi luas lahan yang masuk area rawan InaRISK
+     * (fitur jenis 'banjir_tampil'), tingkat rawan tertinggi (1 rendah … 3 tinggi), dan apakah ada titik/area genangan
+     * BNPB 2020 (jenis 'genangan') di dalam lahan.
+     *
+     * @return array{porsi_rawan: float, tingkat_maks: ?int, genangan_2020: bool}
+     */
     private function banjir(string $geojson, float $luas): array
     {
+        // [POSTGIS] Poligon rawan yang bersinggungan disatukan dulu (ST_Union + ST_MakeValid) supaya irisan yang tumpang
+        // tindih tidak terhitung dua kali, lalu luas irisannya dengan lahan dihitung dalam m² (::geography).
         $b = DB::selectOne(
             "WITH l AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g),
                   b AS (SELECT f.geom, (f.atribut->>'tingkat')::int AS tingkat FROM fitur_peta f, l
@@ -602,9 +735,16 @@ class LahanController extends Controller
     }
 
     /**
-     * Kecocokan persona dengan aturan wilayah (TBD-09): fasilitas utama di dalam lahan atau paling jauh 2,5 km dari batasnya.
+     * [FR-09] Kecocokan persona dengan aturan wilayah (TBD-09): fasilitas utama di dalam lahan atau paling jauh 2,5 km dari batasnya.
+     *
+     * Dua putaran:
+     *   1. Persona asli (InspectController::FASILITAS: jenis fasilitas utama per persona) -> fasilitas terdekat dari batas
+     *      lahan, jumlah fasilitas di dalam lahan, dan cocok/tidak menurut PersonaScoring::cocokWilayah.
+     *   2. [SUBPREF] Persona fase 6 (Family/Wellness/Investor) memakai subpreferensi bawaan (SUB_BAWAAN): SEMUA grup kebutuhan
+     *      harus <= BATAS_WILAYAH (2.500 m). `terdekat` untuk persona ini = kebutuhan yang paling jauh (penentu cocok/tidak).
      *
      * @return array{0: array<string, bool>, 1: array<string, ?array{nama: string, meter: int}>, 2: array<string, int>}
+     *         [cocok per persona, fasilitas terdekat per persona, jumlah fasilitas di dalam lahan per persona]
      */
     private function persona(string $geojson, ?string $kualitasUdara): array
     {
@@ -614,6 +754,9 @@ class LahanController extends Controller
         foreach (InspectController::FASILITAS as $p => $jenis) {
             $tanda = implode(',', array_fill(0, count($jenis), '?'));
             $syarat = str_replace('atribut', 'f.atribut', InspectController::SYARAT[$p] ?? '');
+            // [POSTGIS] Fasilitas terdekat ke lahan memakai operator KNN `<->` (indeks GIST, urutan jarak derajat 4326)
+            // sebagai pengurut cepat, lalu jaraknya diukur ulang dalam meter dengan ST_Distance(::geography) ke BATAS
+            // lahan (0 bila di dalam). Subquery `n` = jumlah fasilitas sejenis di dalam lahan (ST_Intersects).
             $b = DB::selectOne(
                 "WITH l AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g)
                  SELECT f.nama, ST_Distance(f.geom::geography, l.g::geography) AS meter,
@@ -625,6 +768,7 @@ class LahanController extends Controller
             );
             $terdekat[$p] = $b ? ['nama' => (string) $b->nama, 'meter' => (int) round((float) $b->meter)] : null;
             $jumlah[$p] = $b ? (int) $b->n : 0;
+            // [RUMUS] Aturan cocok wilayah (<= 2,5 km dari batas; Zen juga memakai kualitas udara) ada di PersonaScoring.
             $cocok[$p] = $this->skor->cocokWilayah($p, $b ? (float) $b->meter : null, $kualitasUdara);
         }
 
@@ -634,6 +778,7 @@ class LahanController extends Controller
                 continue;
             }
             [$cocok[$p], $terdekat[$p], $jumlah[$p]] = [true, null, 0];
+            // [SUBPREF] Satu query per grup kebutuhan (potongan WHERE dari PersonaScoring::grupJarak); pola KNN sama seperti di atas.
             foreach (PersonaScoring::grupJarak($p, PersonaScoring::SUB_BAWAAN[$p], 'f.') as $syarat) {
                 $b = DB::selectOne(
                     "WITH l AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON(?), 4326) AS g)
@@ -654,6 +799,7 @@ class LahanController extends Controller
         return [$cocok, $terdekat, $jumlah];
     }
 
+    /** Format angka gaya Indonesia untuk teks catatan: 1 desimal, koma desimal, tanpa ",0" di belakang (60,0 -> "60"). */
     private static function angka(float $x): string
     {
         return rtrim(rtrim(number_format($x, 1, ',', '.'), '0'), ',');
@@ -665,10 +811,24 @@ class LahanController extends Controller
         return sprintf('%.6F', $x);
     }
 
+    // ===== [BAGIAN] Grid petak (kavling & slot parkir) =====
+
     /**
-     * Petak-petak persegi panjang di dalam poligon (UTM 48S, EWKT), diputar searah sisi terpanjangnya, berpola
+     * [POSTGIS] [RUMUS] Petak-petak persegi panjang di dalam poligon (UTM 48S, EWKT), diputar searah sisi terpanjangnya, berpola
      * lorong/jalan + dua baris petak saling membelakangi. Dipakai untuk kavling rumah dan slot parkir.
      * Hanya petak yang utuh di dalam poligon yang dikembalikan, terurut per blok, baris, lalu kolom.
+     *
+     * Cara kerja (satu query SQL): poligon diputar sehingga arah deret mendatar -> dibuat grid blok (lorong + 2 baris petak,
+     * tinggi blok = lorong + 2 x panjang) -> petak yang tertutup penuh oleh poligon (ST_CoveredBy, toleransi 5 cm) disimpan
+     * -> diputar balik dan diubah ke 4326. Pita lorong tiap blok dikembalikan sebagai `jalan`.
+     *
+     * @param  float  $lebar  lebar petak (m), mis. lebar kavling atau lebar slot parkir
+     * @param  float  $panjang  kedalaman petak (m)
+     * @param  float  $lorong  lebar jalan/lorong di antara dua baris petak (m)
+     * @param  float  $sudut  sudut slot parkir (90 = tegak lurus; < 89,5 = slot miring jajar genjang)
+     * @param  int  $maksBaris  Max Run: tiap N slot disela satu kolom kosong (0/1 = tanpa sela)
+     * @param  bool  $kunciDunia  true = grid dikunci ke kelipatan ukuran di koordinat dunia; false = ke tepi zona
+     * @param  ?float  $arah  arah deret yang dikunci pengguna (derajat dari utara), null = sisi terpanjang
      *
      * @return array{petak: list<object>, jalan: list<string>, jalan_ewkt: list<string>}
      */
@@ -682,9 +842,11 @@ class LahanController extends Controller
             $m = KapasitasLahan::slotMiring($lebar, $panjang, $lorong, $sudut);
             [$lebar, $panjang, $lorong, $geser] = [$m['pitch'], $m['kedalaman'], $m['lorong'], $m['geser']];
         }
+        // [RUMUS] $per = tinggi satu blok = lorong + 2 baris petak saling membelakangi.
         [$w, $p, $j, $per] = array_map([self::class, 'n'], [$lebar, $panjang, $lorong, $lorong + 2 * $panjang]);
         $sh = self::n($geser);
         $utm = self::UTM;
+        // Potongan SQL koordinat petak: kolom k, blok b, baris s (0 = di bawah, 1 = di atas, saling membelakangi).
         $x = "(blok.x0 + k * {$w})";
         $y0 = "(blok.y0 + blok.b * {$per} + {$j} + s * {$p})";
         $bentuk = $geser > 0.0
@@ -698,6 +860,9 @@ class LahanController extends Controller
         // Max Run: setiap deret `maksBaris` slot disela satu kolom kosong.
         $selaan = $maksBaris >= 2 ? ' AND mod(k, '.($maksBaris + 1).') <> '.$maksBaris : '';
 
+        // [POSTGIS] CTE berurutan: l (lahan) -> o (amplop berorientasi, ST_OrientedEnvelope) -> sudut0/sudut (azimut
+        // sisi terpanjang lewat ST_Azimuth, atau arah kunci pengguna) -> r (diputar, ST_Rotate) -> e (batas) -> blok (generate_series) -> petak & jalan.
+        // Titik putar tetap (700000, 9300000) di UTM 48S supaya grid stabil antar-permintaan.
         $baris = DB::select(
             "WITH l AS (SELECT ST_GeomFromEWKT(?) AS g),
              o AS (SELECT g, ST_SetSRID(ST_MakePoint(700000, 9300000), {$utm}) AS pusat, ST_ExteriorRing(ST_OrientedEnvelope(g)) AS cincin FROM l),
@@ -741,18 +906,29 @@ class LahanController extends Controller
         ];
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Bungkus teks GeoJSON geometri + properti menjadi satu GeoJSON Feature (untuk FeatureCollection respons).
+     *
+     * @return array<string, mixed>
+     */
     private static function fitur(string $geo, array $properti): array
     {
         return ['type' => 'Feature', 'properties' => $properti, 'geometry' => json_decode($geo)];
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // ===== [BAGIAN] Pembantu geometri UTM =====
     // Pembantu geometri (semua dalam UTM 48S, dipertukarkan sebagai EWKT; angka ditulis lewat n(), teks lewat binding)
+    // Catatan kinerja: tiap pembantu = satu query PostGIS kecil; geometri tidak pernah diolah di PHP.
     // ---------------------------------------------------------------------------------------------------------
 
+    /** Poligon kosong (UTM) sebagai nilai awal gabungan/irisan. */
     private const KOSONG = 'SRID=32748;POLYGON EMPTY';
 
+    /**
+     * [POSTGIS] GeoJSON 4326 -> EWKT UTM 48S (meter). ST_MakeValid memperbaiki poligon cacat, ST_CollectionExtract(…, 3)
+     * hanya menyisakan bagian poligon (membuang garis/titik sisa perbaikan).
+     */
     private function keUtm(string $geojson): string
     {
         return (string) DB::selectOne(
@@ -761,11 +937,13 @@ class LahanController extends Controller
         )->g;
     }
 
+    /** [POSTGIS] EWKT UTM -> teks GeoJSON EPSG:4326 (6 desimal ≈ presisi 10 cm) untuk dikirim ke klien. */
     private function keGeo(string $ewkt): string
     {
         return (string) DB::selectOne('SELECT ST_AsGeoJSON(ST_Transform(ST_GeomFromEWKT(?), 4326), 6) AS g', [$ewkt])->g;
     }
 
+    /** [POSTGIS] Luas (m²) geometri UTM: ST_Area planar, karena satuan UTM sudah meter. */
     private function luasUtm(string $ewkt): float
     {
         return (float) DB::selectOne('SELECT ST_Area(ST_GeomFromEWKT(?)) AS a', [$ewkt])->a;
@@ -774,6 +952,7 @@ class LahanController extends Controller
     /** Operasi dua geometri (ST_Intersection / ST_Difference / ST_Union), hasilnya hanya bagian poligon. */
     private function op(string $fungsi, string $a, string $b): string
     {
+        // Daftar putih nama fungsi: nama fungsi ditempel langsung ke SQL, jadi tidak boleh berasal dari masukan bebas.
         $fungsi = in_array($fungsi, ['ST_Intersection', 'ST_Difference', 'ST_Union'], true) ? $fungsi : 'ST_Intersection';
 
         return (string) DB::selectOne(
@@ -782,6 +961,10 @@ class LahanController extends Controller
         )->g;
     }
 
+    /**
+     * [POSTGIS] Penyangga (buffer) $d meter: positif = membesar, negatif = mengecil (dipakai untuk sempadan, tebal gedung,
+     * pagar). Sudut tajam dipertahankan (join=mitre) supaya bentuk persegi tidak membulat.
+     */
     private function buf(string $a, float $d): string
     {
         return (string) DB::selectOne(
@@ -835,6 +1018,7 @@ class LahanController extends Controller
     /** Juring dari titik ($px, $py) mulai utara searah jarum jam sebesar $porsi x 360 derajat (untuk memotong gedung keliling ke batas KDB). */
     private function juring(float $px, float $py, float $porsi): string
     {
+        // [RUMUS] Busur 36 ruas berjari-jari 5 km (pasti melampaui lahan maks 20 ha), sudut dari utara: x = sin, y = cos.
         $titik = [[$px, $py]];
         $n = 36;
         for ($k = 0; $k <= $n; $k++) {
@@ -850,6 +1034,7 @@ class LahanController extends Controller
     /** Pecah geometri menjadi poligon-poligon tunggal yang disederhanakan; yang lebih kecil dari $min m² dibuang. @return list<string> */
     private function pecah(string $ewkt, float $min = 1.0): array
     {
+        // [POSTGIS] ST_Dump memecah MultiPolygon; ST_SimplifyPreserveTopology toleransi 0,25 m; urut dari yang terluas.
         $baris = DB::select(
             'SELECT ST_AsEWKT(ST_SimplifyPreserveTopology(d.geom, 0.25)) AS g FROM ST_Dump(ST_GeomFromEWKT(?)) AS d
              WHERE ST_Area(d.geom) >= '.self::n($min).' ORDER BY ST_Area(d.geom) DESC',
@@ -858,6 +1043,8 @@ class LahanController extends Controller
 
         return array_map(fn ($b) => (string) $b->g, $baris);
     }
+
+    // ===== [BAGIAN] Zona pengguna, larangan banjir, rekomendasi parkir =====
 
     /**
      * Zona yang ditarik pengguna: dibuat sah, dipotong ke lahan (bangunan ke lahan dikurangi sempadan), lalu tumpang tindih
@@ -1058,7 +1245,12 @@ class LahanController extends Controller
         return $hasil;
     }
 
-    /** @param array<int, array{jenis: string, ewkt: string, lantai?: int}> $zona @return array<string, mixed> FeatureCollection */
+    /**
+     * Ubah daftar zona (EWKT UTM) menjadi FeatureCollection EPSG:4326 untuk kunci `zona` di respons. Zona < 1 m² dilewati;
+     * `id` = nomor zona (sama dengan urutan zona pengguna), properti null tidak dikirim.
+     *
+     * @param array<int, array{jenis: string, ewkt: string, lantai?: int}> $zona @return array<string, mixed> FeatureCollection
+     */
     private function fiturZona(array $zona): array
     {
         $fitur = [];
@@ -1080,12 +1272,16 @@ class LahanController extends Controller
         return ['type' => 'FeatureCollection', 'features' => $fitur];
     }
 
-    /** @param array<int, array{jenis: string, ewkt: string}> $zona @return array<int, array{jenis: string, ewkt: string}> */
+    /** Ambil zona dengan jenis tertentu saja (kunci/nomor zona dipertahankan). @param array<int, array{jenis: string, ewkt: string}> $zona @return array<int, array{jenis: string, ewkt: string}> */
     private static function saring(array $zona, string $jenis): array
     {
         return array_filter($zona, fn ($z) => $z['jenis'] === $jenis);
     }
 
+    /**
+     * [POSTGIS] Gabungan (ST_Union) semua geometri zona menjadi satu EWKT UTM; KOSONG bila daftar kosong.
+     * Satu query per zona (lewat op()); untuk banyak geometri sekaligus pakai satukan().
+     */
     private function gabung(array $zona): string
     {
         $g = self::KOSONG;
@@ -1099,7 +1295,9 @@ class LahanController extends Controller
     // ---------------------------------------------------------------------------------------------------------
     // Akses: gerbang kendaraan dan pintu gedung
     // ---------------------------------------------------------------------------------------------------------
+    // ===== [BAGIAN] Akses: gerbang kendaraan dan pintu gedung =====
 
+    /** [POSTGIS] Titik lng/lat (EPSG:4326, dari klik pengguna) -> EWKT titik UTM 48S (meter). Dipakai untuk akses[] di __invoke. */
     private function titikUtm(float $lng, float $lat): string
     {
         return (string) DB::selectOne(
@@ -1131,7 +1329,7 @@ class LahanController extends Controller
         )->g;
     }
 
-    /** @param list<string> $ewkt */
+    /** Daftar EWKT -> literal larik teks PostgreSQL '{"..","..."}' untuk dibinding sebagai ?::text[]. @param list<string> $ewkt */
     private static function larik(array $ewkt): string
     {
         return '{'.implode(',', array_map(fn ($e) => '"'.$e.'"', $ewkt)).'}';
@@ -1230,7 +1428,7 @@ class LahanController extends Controller
         return $r ? (int) $r->i : null;
     }
 
-    /** @param array<int, array{jenis: string, ewkt: string, lebar: float}> $akses @return array<string, mixed> FeatureCollection titik */
+    /** Gerbang/pintu (EWKT UTM) -> FeatureCollection titik EPSG:4326 untuk kunci `akses` di respons; `id` = urutan di permintaan. @param array<int, array{jenis: string, ewkt: string, lebar: float}> $akses @return array<string, mixed> FeatureCollection titik */
     private function fiturAkses(array $akses): array
     {
         $fitur = [];
@@ -1248,6 +1446,7 @@ class LahanController extends Controller
     // ---------------------------------------------------------------------------------------------------------
     // Rumah tapak
     // ---------------------------------------------------------------------------------------------------------
+    // ===== [BAGIAN] Rumah tapak =====
 
     /**
      * Rumah tapak. Zona bangunan = kawasan kavling (diisi grid kavling + jalan lingkungan), zona taman = taman/fasum,
@@ -1265,6 +1464,7 @@ class LahanController extends Controller
         }
 
         $fitur = [];
+        // [POSTGIS] Sisa lahan di luar semua zona (ST_Difference) digambar sebagai jalan.
         $tanah = $this->gabung($zona);
         $sisa = $this->op('ST_Difference', $lahan, $tanah);
         $jalanEwkt = $this->luasUtm($sisa) > 1 ? [$sisa] : [];
@@ -1312,12 +1512,18 @@ class LahanController extends Controller
             }
         }
 
+        // [RUMUS] Jumlah rumah = kavling yang tersisa setelah dipotong jalan akses; sisanya (KDB/KLB, luas) di KapasitasLahan::rumah.
         $kapasitas = $this->kapasitas->rumah($luas, count($kavling) - count($buang), $asumsi, $intensitas['kdb'], $intensitas['klb']);
 
         return [$kapasitas, ['type' => 'FeatureCollection', 'features' => $fitur], $this->fiturZona($zona), $luasTaman, $this->fiturAkses($akses)];
     }
 
-    /** @return array<int, array{jenis: string, ewkt: string}> */
+    /**
+     * Zona bawaan rumah tapak dari pola: `cluster` = taman/fasum di tengah (sisi = sqrt(PORSI_FASUM) x bingkai),
+     * selain itu `grid` = jalan lingkar selebar $jalan di tepi + taman/fasum di satu ujung. Potongan < 20 m² dibuang.
+     *
+     * @return array<int, array{jenis: string, ewkt: string}>
+     */
     private function zonaRumah(string $lahan, float $luas, string $pola, float $jalan): array
     {
         $b = $this->bingkai($lahan);
@@ -1361,6 +1567,7 @@ class LahanController extends Controller
     // ---------------------------------------------------------------------------------------------------------
     // Rumah pribadi: satu rumah di satu lahan
     // ---------------------------------------------------------------------------------------------------------
+    // ===== [BAGIAN] Rumah pribadi =====
 
     /**
      * Rumah pribadi: satu bangunan rumah seluas yang diminta (atau rekomendasi dari KDB/KLB), carport untuk sejumlah mobil,
@@ -1600,6 +1807,7 @@ class LahanController extends Controller
     // ---------------------------------------------------------------------------------------------------------
     // Kos dan apartemen
     // ---------------------------------------------------------------------------------------------------------
+    // ===== [BAGIAN] Kos dan apartemen (gedung berkoridor, inti tangga/lift, parkir) =====
 
     /**
      * Kos/apartemen bergaya TestFit. Zona bangunan diisi gedung berkoridor tengah (dua deret unit di kiri-kanan koridor,
@@ -1613,7 +1821,9 @@ class LahanController extends Controller
      */
     private function bangunan(string $tipe, string $lahan, float $luas, array $asumsi, array $intensitas, string $pola, ?array $manual, array $akses = []): array
     {
+        // [POSTGIS] Lahan dikurangi sempadan = penyangga negatif (ke dalam) selebar asumsi sempadan, dalam meter UTM.
         $lahanSempadan = $this->buf($lahan, -(float) $asumsi['sempadan']);
+        // [CADANGAN] Sisa lahan setelah sempadan < 10 m²: tata letak berkoridor tidak mungkin, pakai hitungan sederhana.
         if ($this->luasUtm($lahanSempadan) < 10) {
             return $this->bangunanSederhana($tipe, $lahan, $luas, $asumsi, $intensitas);
         }

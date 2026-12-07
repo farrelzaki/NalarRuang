@@ -2,6 +2,14 @@
  * Pilihan bahasa antarmuka: Indonesia (bawaan, SRS B02) atau Inggris.
  * Teks ditulis berpasangan di tempat pemakaiannya: t('Detail Lokasi', 'Location Details').
  * Pilihan bahasa disimpan di localStorage; ini preferensi tampilan, bukan data pribadi atau persona.
+ *
+ * DWIBAHASA (SRS B02, 6.2). Dipasang di akar aplikasi oleh resources/js/app.tsx (<BahasaProvider>).
+ * Daftar isi:
+ *   - pilihTeks / bahasaAktif   : pilih teks ID/EN, juga untuk kode di luar React (Map/isiPeta.ts).
+ *   - BahasaProvider / useBahasa: konteks React; komponen memanggil `const { t } = useBahasa()` lalu t('Teks', 'Text').
+ *   - PilihBahasa               : tombol "ID / EN".
+ *   - teksServer                : menerjemahkan teks berbahasa Indonesia dari API ke Inggris DI KLIEN,
+ *                                 sehingga kontrak API tidak perlu diubah.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
@@ -9,7 +17,9 @@ export type Bahasa = 'id' | 'en';
 /** Pasangan teks [Indonesia, Inggris]. */
 export type Dwi = readonly [string, string];
 
+// Kunci localStorage untuk pilihan bahasa (boleh jangka panjang: bukan persona, bukan data pribadi).
 const KUNCI = 'nalarruang.bahasa';
+// Salinan bahasa aktif di level modul, diperbarui tiap render BahasaProvider, agar bisa dibaca kode non-React.
 let aktif: Bahasa = 'id';
 
 /** Untuk kode di luar React (mis. popup Leaflet di Map/). */
@@ -17,11 +27,17 @@ export function bahasaAktif(): Bahasa {
     return aktif;
 }
 
+/**
+ * Pilih teks sesuai bahasa. Dua bentuk pemanggilan:
+ *   pilihTeks(b, 'Teks', 'Text')        -> dua string terpisah (bila `en` kosong, teks Indonesia dipakai);
+ *   pilihTeks(b, ['Teks', 'Text'])      -> pasangan Dwi (dipakai data di lib/nalar.ts).
+ */
 export function pilihTeks(bahasa: Bahasa, teks: string | Dwi, en?: string): string {
     if (typeof teks !== 'string') return bahasa === 'en' ? teks[1] : teks[0];
     return bahasa === 'en' && en !== undefined ? en : teks;
 }
 
+/** Bahasa awal dari localStorage; bawaan 'id'. try/catch karena localStorage bisa diblokir (mode privat). */
 function bacaAwal(): Bahasa {
     try {
         return localStorage.getItem(KUNCI) === 'en' ? 'en' : 'id';
@@ -36,12 +52,18 @@ type Konteks = {
     t: (teks: string | Dwi, en?: string) => string;
 };
 
+// Nilai bawaan konteks (bila komponen dipakai di luar provider): selalu bahasa Indonesia.
 const KonteksBahasa = createContext<Konteks>({ bahasa: 'id', setBahasa: () => {}, t: (teks) => pilihTeks('id', teks) });
 
+/**
+ * Penyedia konteks bahasa untuk seluruh aplikasi (dipasang di app.tsx).
+ * Efek samping: menulis `aktif` (modul), atribut <html lang>, dan localStorage saat bahasa diganti.
+ */
 export function BahasaProvider({ children }: { children: ReactNode }) {
     const [bahasa, setState] = useState<Bahasa>(bacaAwal);
     aktif = bahasa;
 
+    // <html lang="id|en"> untuk pembaca layar dan aksesibilitas.
     useEffect(() => {
         document.documentElement.lang = bahasa;
     }, [bahasa]);
@@ -55,10 +77,12 @@ export function BahasaProvider({ children }: { children: ReactNode }) {
         setState(b);
     }, []);
 
+    // useMemo: objek konteks baru hanya saat bahasa berganti, supaya komponen tidak render ulang tanpa perlu.
     const nilai = useMemo<Konteks>(() => ({ bahasa, setBahasa, t: (teks, en) => pilihTeks(bahasa, teks, en) }), [bahasa, setBahasa]);
     return <KonteksBahasa.Provider value={nilai}>{children}</KonteksBahasa.Provider>;
 }
 
+/** Hook bahasa: `const { t, bahasa, setBahasa } = useBahasa()`. */
 export function useBahasa(): Konteks {
     return useContext(KonteksBahasa);
 }
@@ -77,6 +101,9 @@ export function PilihBahasa({ className, gelap }: { className?: string; gelap?: 
     );
 }
 
+// ===== [BAGIAN] Terjemahan teks dari server (teksServer) =====
+
+// Padanan persis untuk label tipe kawasan dari API.
 const TIPE_KAWASAN: Record<string, string> = {
     Permukiman: 'Residential',
     'Permukiman dekat stasiun': 'Residential near station',
@@ -94,8 +121,11 @@ const desimal = (s: string) => s.replace(/(\d),(\d)/g, '$1.$2');
  * Pola teks di sini harus mengikuti app/Http/Controllers/Api dan app/Services/PersonaScoring.php.
  */
 export function teksServer(s: string, bahasa: Bahasa = aktif): string {
+    // Bahasa Indonesia: teks server sudah benar, kembalikan apa adanya.
     if (bahasa === 'id' || !s) return s;
     if (TIPE_KAWASAN[s]) return TIPE_KAWASAN[s];
+    // Daftar [pola regex, pembuat teks Inggris]. Dicoba berurutan; pola pertama yang cocok dipakai.
+    // Grup tangkapan (nama, jarak, kelas) diteruskan ke fungsi pengganti; desimal() mengubah koma jadi titik.
     const aturan: [RegExp, (...m: string[]) => string][] = [
         [/^Stasiun (.*), ([\d.,]+ k?m)$/, (_, n, j) => `${n ? n + ' Station' : 'Station'}, ${desimal(j)}`],
         [/^Kafe atau restoran terdekat ([\d.,]+ k?m)$/, (_, j) => `Nearest café or restaurant ${desimal(j)}`],
@@ -138,6 +168,7 @@ export function teksServer(s: string, bahasa: Bahasa = aktif): string {
             .map((b) => b.replace(/^Jalan (\d+) mnt$/, 'Walk $1 min').replace(/^Ojol (\d+) mnt$/, 'Ride-hailing $1 min').replace(/^Pindah (\d+) m$/, 'Transfer, walk $1 m').replace(/ (\d+) mnt$/, ' $1 min'))
             .join(' · ');
     }
+    // Kalimat utuh: aturan pertama yang cocok menang.
     for (const [pola, ganti] of aturan) {
         const m = s.match(pola);
         if (m) return ganti(...m);
@@ -156,5 +187,6 @@ export function teksServer(s: string, bahasa: Bahasa = aktif): string {
         const teks = bagian.join(', ');
         return teks.charAt(0).toUpperCase() + teks.slice(1) + '.';
     }
+    // Tidak ada pola yang cocok: tampilkan teks Indonesia apa adanya (lebih baik daripada kosong).
     return s;
 }

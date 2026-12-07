@@ -1,6 +1,10 @@
 /**
  * Kartu pratinjau 3D Uji Lahan (FR-23). Dimuat malas (React.lazy) bersama three.js; adegan three.js ada di Map/Lahan3D.
  * Kartu mengambang di atas peta, jadi lahan dan zona tetap bisa ditarik dan 3D ikut berubah.
+ *
+ * [FR-23] Dipakai Pages/Peta.tsx: `const Pratinjau3D = lazy(() => import('@/Components/Pratinjau3D'))`, dibungkus
+ * <Suspense> dan dibuka lewat tombol "Lihat 3D" di PanelLahan. Data = LahanResponse terakhir dari POST /api/lahan;
+ * komponen ini tidak memanggil API. Sesuai aturan repo, kode three.js tidak ditulis di sini melainkan di Map/Lahan3D.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Polygon } from 'geojson';
@@ -13,9 +17,15 @@ import { Ikon } from './Dasar';
 /** `onGaya` null = pilihan gaya tidak ditampilkan (rumah selalu berbentuk rumah). */
 type Props = { data: LahanResponse; lahan: Polygon | null; gaya: Gaya3D; onGaya: ((g: Gaya3D) => void) | null; onTutup: () => void };
 
+/**
+ * Kartu pratinjau 3D. Props: `data` hasil Uji Lahan, `lahan` poligon lahan (GeoJSON), `gaya` realistis/warna unit.
+ * Efek samping: membuat kanvas WebGL di `wadah` saat dipasang dan menghancurkannya saat dilepas.
+ */
 export default function Pratinjau3D({ data, lahan, gaya, onGaya, onTutup }: Props) {
     const { t, bahasa } = useBahasa();
+    // Elemen DOM tempat kanvas three.js dipasang.
     const wadah = useRef<HTMLDivElement | null>(null);
+    // Pegangan adegan dari buatAdegan(): perbarui() untuk data baru, hancurkan() untuk membersihkan WebGL.
     const adegan = useRef<Adegan3D | null>(null);
     const [galat, setGalat] = useState(false);
 
@@ -24,7 +34,7 @@ export default function Pratinjau3D({ data, lahan, gaya, onGaya, onTutup }: Prop
         try {
             adegan.current = buatAdegan(wadah.current, data, lahan, gaya);
         } catch {
-            // Peramban tanpa WebGL: tampilkan pesan, peta tetap jalan.
+            // [CADANGAN] Peramban tanpa WebGL: tampilkan pesan, peta tetap jalan.
             setGalat(true);
         }
         return () => {
@@ -34,11 +44,13 @@ export default function Pratinjau3D({ data, lahan, gaya, onGaya, onTutup }: Prop
         // Adegan dibuat sekali; perubahan data lewat perbarui() supaya sudut kamera tidak kembali ke awal.
     }, []);
 
+    // Setiap hasil hitungan, bentuk lahan, atau gaya berubah: bangun ulang isi adegan tanpa membuat kanvas baru.
     useEffect(() => {
         adegan.current?.perbarui(data, lahan, gaya);
     }, [data, lahan, gaya]);
 
     const k = data.kapasitas;
+    // Tinggi gedung (m) dihitung server di `ringkasan.tinggi_m`; di sini hanya ditampilkan.
     const tinggi = data.ringkasan?.tinggi_m ?? 0;
     const angka = (n: number) => n.toLocaleString(bahasa === 'en' ? 'en-US' : 'id-ID', { maximumFractionDigits: 1 });
 
@@ -64,7 +76,10 @@ export default function Pratinjau3D({ data, lahan, gaya, onGaya, onTutup }: Prop
     );
 }
 
-/** Pilihan gaya 3D kos/apartemen: bentuk gedung sungguhan atau warna per tipe unit. Dipakai kartu 3D dan bilah alat peta. */
+/**
+ * Pilihan gaya 3D kos/apartemen: bentuk gedung sungguhan atau warna per tipe unit. Dipakai kartu 3D dan bilah alat peta.
+ * Catatan: saat ini hanya dirender oleh Pratinjau3D di atas; bilah alat peta (BilahAlat.tsx) punya tombol gaya sendiri.
+ */
 export function PilihGaya3D({ gaya, onGaya }: { gaya: Gaya3D; onGaya: (g: Gaya3D) => void }) {
     const { t } = useBahasa();
     const pilihan: { kunci: Gaya3D; label: [string, string]; ket: [string, string] }[] = [

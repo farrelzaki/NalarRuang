@@ -7,6 +7,20 @@
  *   titik sudut bisa digeser dan titik tengah sisi bisa ditarik untuk menambah sudut baru.
  *
  * Hasil dikirim sebagai GeoJSON Polygon [lng, lat] (konversi koordinat hanya di folder Map/).
+ *
+ * [FR-23] Uji Lahan: menggambar batas lahan dan menampilkan isi hasil hitung kapasitas di peta.
+ * Pemakai: Map/PetaExplorer.tsx (satu-satunya yang membuat AlatLahan dan LapisanKapasitas; Uji Lahan hanya di mesin Leaflet).
+ * [ALUR] Pengguna menggambar/menarik lahan -> AlatLahan.kirim() -> onUbah (PetaExplorer -> props.onLahanBerubah di Pages/Peta.tsx)
+ *        -> state geomLahan -> POST /api/lahan (api.lahan di lib/api.ts) -> LahanController -> KapasitasLahan (server)
+ *        -> respons `geometri_kapasitas` -> props.kapasitasLahan -> LapisanKapasitas.perbarui() menggambar unit/jalan/taman.
+ *
+ * Isi berkas:
+ * - ikonPegangan()            : ikon divIcon untuk pegangan sudut, tengah sisi, geser, putar, titik awal.
+ * - class AlatLahan           : penyunting batas lahan (mode kotak/poligon, tarik sudut, sisip/hapus titik, geser, putar,
+ *                               tahan-geser lift/tangga). Batas ukuran maksimum dicek lewat lib/batasLahan.ts.
+ * - gayaIsi(), WARNA_UNIT     : warna tiap jenis isi hasil (unit, jalan, taman, parkir, inti, kolam, ...).
+ * - titikDalam/ukur/didalam   : geometri bantu (titik dalam poligon, pusat & luas kira-kira dalam meter).
+ * - class LapisanKapasitas    : lapisan isi hasil server yang berganti halus (animasi muncul/hilang, potong ke batas lahan).
  */
 import L from 'leaflet';
 import type { FeatureCollection, Geometry, Polygon, Position } from 'geojson';
@@ -14,8 +28,10 @@ import { batasiKotak, batasiTitik, bolehTambahTitik, hapusTitik, skalaKotakAwal,
 import { arahKe, pusatTitik, putarTitik, sudutPutar, type TitikLL } from '@/lib/putar';
 import { WARNA_INTI } from '@/lib/ekstrusi3d';
 
+/** Cara menggambar lahan: 'kotak' (persegi panjang tegak utara, ditarik dari sudut) atau 'poligon' (klik sudut satu per satu). */
 export type ModeLahan = 'kotak' | 'poligon';
 
+/** Warna oranye garis dan isi tipis batas lahan. */
 const WARNA = '#e4572e';
 
 const gayaLahan: L.PathOptions = { color: WARNA, weight: 2.5, fillColor: WARNA, fillOpacity: 0.08, dashArray: undefined };
@@ -24,6 +40,10 @@ const gayaDraf: L.PolylineOptions = { color: WARNA, weight: 2, dashArray: '6 6',
 const IKON_PUTAR =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>';
 
+/**
+ * Ikon pegangan lahan. Ukuran: geser/putar 28 px, titik tengah sisi 12 px, sudut/awal 16 px.
+ * 'awal' = titik pertama poligon yang belum tertutup (diklik untuk menutup). Tampilan diatur CSS lewat kelas nr-lahan-pegangan--*.
+ */
 function ikonPegangan(jenis: 'sudut' | 'tengah' | 'geser' | 'putar' | 'awal'): L.DivIcon {
     const ukuran = jenis === 'geser' || jenis === 'putar' ? 28 : jenis === 'tengah' ? 12 : 16;
     if (jenis === 'putar') {
@@ -41,6 +61,13 @@ function ikonPegangan(jenis: 'sudut' | 'tengah' | 'geser' | 'putar' | 'awal'): L
     });
 }
 
+// ===== [BAGIAN] AlatLahan: penyunting batas lahan =====
+
+/**
+ * [FR-23] Penyunting batas lahan Uji Lahan di peta Leaflet. Dibuat sekali oleh PetaExplorer, lalu dikendalikan lewat
+ * mulai() / pulihkan() / kunci() / selesai() sesuai props dari Pages/Peta.tsx.
+ * Semua perubahan bentuk keluar lewat onUbah sebagai GeoJSON Polygon [lng, lat] (7 desimal, cincin tertutup).
+ */
 export class AlatLahan {
     private peta: L.Map;
     private grup: L.LayerGroup;
@@ -51,28 +78,38 @@ export class AlatLahan {
     private onMode?: (mode: ModeLahan) => void;
     /** Seluruh lahan selesai diputar (zona dan akses diputar oleh pemanggil, satu langkah undo). */
     private onPutar?: (g: Polygon, derajat: number, pusat: TitikLL) => void;
+    /** Waktu (performance.now) kiriman terakhir selama ditarik; dipakai untuk throttle 100 ms. */
     private terakhirKirim = 0;
+    /** Waktu notifikasi batas ukuran terakhir; dipakai agar notifikasi paling sering tiap 2,5 detik. */
     private terakhirBatas = 0;
     /** Lahan terkunci: bentuknya digambar tanpa pegangan dan tidak bisa diubah dari peta. */
     private terkunci = false;
     /** True selama sudut, titik tengah, atau pegangan geser sedang ditarik. */
     ditarik = false;
+    /** Mode aktif; null = alat mati. */
     private mode: ModeLahan | null = null;
+    /** Titik sudut lahan (tanpa titik penutup); urutan = urutan cincin. */
     private titik: L.LatLng[] = [];
+    /** True bila poligon sudah tertutup (kotak selalu tertutup); baru dikirim ke server setelah tertutup. */
     private tertutup = false;
     private poligon: L.Polygon | null = null;
     /** Pemeriksa isi di bawah kursor: lahan menutupi isi, jadi klik/tahan pada lahan diteruskan ke sini (keterangan dan geser tangga/lift). */
     private periksaIsi: PeriksaIsi | null = null;
     /** Klik yang menyusul akhir geseran inti diabaikan (bukan klik untuk popup). */
     private abaikanKlik = false;
+    /** Garis putus-putus pratinjau poligon yang sedang digambar (mengikuti kursor). */
     private draf: L.Polyline | null = null;
+    /** Semua marker pegangan. Indeks 0..n-1 = sudut (dipakai perbaruiPosisi), sisanya tengah sisi, geser, putar. */
     private pegangan: L.Marker[] = [];
+    /** Status zoom klik-ganda peta sebelum alat aktif; dimatikan selama menggambar (klik ganda dipakai hapus titik) lalu dipulihkan. */
     private zoomGandaAwal = true;
 
     /**
      * onUbah: lahan berubah (tarik = true selama masih ditarik, dikirim paling sering tiap 100 ms).
      * onTarik: dipanggil tiap gerakan tarik, untuk memotong dan memudarkan isi kapasitas tanpa menunggu server.
      * onBatas: bentuk lahan tertahan di batas ukuran maksimum (paling sering sekali tiap 2,5 detik), untuk notifikasi.
+     * onMode: kotak berubah menjadi poligon dari peta. onPutar: lahan selesai diputar (derajat + poros), diproses Peta.tsx.
+     * Konstruktor menambah grup layer ke peta; klik/gerak di-bind supaya bisa dilepas lagi dengan peta.off().
      */
     constructor(
         peta: L.Map,
@@ -119,6 +156,7 @@ export class AlatLahan {
         let geser: [number, number] = [0, 0];
         const wadah = this.peta.getContainer();
 
+        // Geseran dihitung dalam derajat (selisih lat/lng dari titik tekan); bayangan baru dibuat setelah kursor bergerak >= 4 px.
         const gerak = (e: PointerEvent) => {
             const ll = this.peta.mouseEventToLatLng(e);
             geser = [ll.lat - awal.lat, ll.lng - awal.lng];
@@ -138,6 +176,8 @@ export class AlatLahan {
             }
             bayangan.setLatLngs(cincin.map((r) => r.map((p) => L.latLng(p.lat + geser[0], p.lng + geser[1]))));
         };
+        // Dilepas: hitung pusat baru (rata-rata titik cincin luar + geseran) lalu laporkan ke pemanggil.
+        // PetaExplorer meneruskannya ke onIntiDigeser di Peta.tsx -> dikirim ulang ke POST /api/lahan.
         const lepas = () => {
             document.removeEventListener('pointermove', gerak);
             document.removeEventListener('pointerup', lepas);
@@ -176,6 +216,7 @@ export class AlatLahan {
         }
         this.zoomGandaAwal = this.peta.doubleClickZoom.enabled();
         this.peta.doubleClickZoom.disable();
+        // Tiga jalan: pulihkan lahan yang ada (cincin >= 4 posisi = 3 titik + penutup), buat kotak awal, atau tunggu klik sudut poligon.
         if (awal && (awal.coordinates[0]?.length ?? 0) >= 4) {
             this.pulihkan(awal);
         } else if (mode === 'kotak') {
@@ -219,6 +260,7 @@ export class AlatLahan {
         this.onTarik?.(this.titik, this.mode === 'kotak');
     }
 
+    /** Matikan alat dan lepas grup layernya dari peta. */
     hapus(): void {
         this.mulai(null);
         this.grup.remove();
@@ -226,10 +268,13 @@ export class AlatLahan {
 
     // ---- Kotak ----
 
+    /** Buat kotak awal di tengah layar lalu langsung kirim (server menghitung kapasitas tanpa menunggu pengguna menarik). */
     private kotakAwal(): void {
         const b = this.peta.getBounds();
         const pusat = b.getCenter();
         // Sekitar seperlima lebar layar, dengan rasio 4:3.
+        // [RUMUS] dLng/dLat = setengah lebar/tinggi kotak dalam derajat. Setengah lebar = 1/10 layar (lebar penuh 1/5).
+        // dLat dikali cos(lintang) supaya rasio 4:3 berlaku dalam meter, bukan dalam derajat.
         let dLng = (b.getEast() - b.getWest()) / 10;
         let dLat = dLng * 0.75 * Math.cos((pusat.lat * Math.PI) / 180);
         // Zoom jauh membuat seperlima layar jauh di atas batas ukuran: kecilkan supaya kotak awal selalu sah.
@@ -252,6 +297,7 @@ export class AlatLahan {
         const seberang = this.titik[(i + 2) % 4];
         // Kotak yang melewati batas ukuran berhenti di batas (rasio tarikan tetap).
         const h = batasiKotak(seberang, ll);
+        // Susun ulang 4 sudut searah jarum jam dari barat laut: [BL, TL, TG, BD]. Urutan tetap sama berapa pun arah tarikan.
         const utara = Math.max(h.titik.lat, seberang.lat);
         const selatan = Math.min(h.titik.lat, seberang.lat);
         const barat = Math.min(h.titik.lng, seberang.lng);
@@ -270,6 +316,7 @@ export class AlatLahan {
 
     // ---- Poligon ----
 
+    /** Klik peta saat menggambar poligon: tambah sudut, atau tutup bila klik dalam 14 px dari titik pertama. */
     private klik(e: L.LeafletMouseEvent): void {
         if (this.mode !== 'poligon' || this.tertutup) return;
         this.peta.closePopup();
@@ -290,6 +337,7 @@ export class AlatLahan {
         this.gambar();
     }
 
+    /** Gerak kursor saat menggambar poligon: garis draf dari titik-titik + kursor, kembali ke titik pertama bila sudah >= 2 titik. */
     private gerak(e: L.LeafletMouseEvent): void {
         if (this.mode !== 'poligon' || this.tertutup || !this.titik.length) return;
         const garis = [...this.titik, e.latlng];
@@ -298,6 +346,7 @@ export class AlatLahan {
         else this.draf.setLatLngs(garis);
     }
 
+    /** Tutup poligon: berhenti menangkap klik peta, gambar pegangan, dan kirim lahan pertama kali. */
     private tutupPoligon(): void {
         this.tertutup = true;
         this.peta.off('click', this.klik);
@@ -309,6 +358,11 @@ export class AlatLahan {
 
     // ---- Gambar & pegangan ----
 
+    /**
+     * Gambar ulang semuanya dari `this.titik`: poligon lahan (atau draf), pegangan sudut, titik tengah sisi,
+     * pegangan geser, dan pegangan putar. Semua event tarik dipasang di sini. Urutan pegangan penting:
+     * sudut lebih dulu supaya indeks pegangan[i] = titik[i] (dipakai perbaruiPosisi).
+     */
     private gambar(): void {
         this.draf?.remove();
         this.draf = null;
@@ -361,6 +415,8 @@ export class AlatLahan {
                     this.gambar();
                     this.kirim();
                 });
+                // Tarik sudut: kotak tetap persegi panjang (sudut seberang diam), poligon hanya menggeser satu titik.
+                // Bila melewati batas ukuran, marker dikembalikan ke posisi terbatas dan notifikasi dikirim.
                 m.on('drag', (e) => {
                     const penanda = e.target as L.Marker;
                     const baru = penanda.getLatLng();
@@ -396,6 +452,7 @@ export class AlatLahan {
                 const b = this.titik[(i + 1) % this.titik.length];
                 const tengah = L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
                 const m = L.marker(tengah, { icon: ikonPegangan('tengah'), draggable: true, keyboard: false, zIndexOffset: 900 }).addTo(this.grup);
+                // Mulai tarik: sisipkan titik baru di antara sudut i dan i+1, lalu titik itu yang mengikuti kursor.
                 m.on('dragstart', () => {
                     this.jadiPoligon();
                     this.titik.splice(i + 1, 0, tengah);
@@ -425,6 +482,7 @@ export class AlatLahan {
             awalGeser = geser.getLatLng();
             titikAwal = this.titik.map((t) => L.latLng(t.lat, t.lng));
         });
+        // Geser: semua titik ditambah selisih lat/lng yang sama terhadap posisi saat mulai (bentuk tidak berubah).
         geser.on('drag', () => {
             const kini = geser.getLatLng();
             const dLat = kini.lat - awalGeser.lat;
@@ -442,6 +500,8 @@ export class AlatLahan {
         let arahAwal = 0;
         let derajat = 0;
         let asal: L.LatLng[] = [];
+        // [RUMUS] Putar: sudut = selisih arah (poros -> kursor) sekarang dan saat mulai (lib/putar.ts: arahKe, sudutPutar),
+        // lalu tiap titik asal diputar terhadap poros = pusat titik lahan (putarTitik). Shift membulatkan ke kelipatan 15°.
         putar.on('dragstart', () => {
             asal = this.titik.map((t) => L.latLng(t.lat, t.lng));
             poros = pusatTitik(asal);
@@ -465,6 +525,7 @@ export class AlatLahan {
         putar.on('dragend', () => {
             putar.unbindTooltip();
             this.ditarik = false;
+            // Putaran < 0,5° dianggap tidak sengaja: kembalikan bentuk asal, tidak ada yang dikirim.
             if (Math.abs(derajat) < 0.5) {
                 this.titik = asal;
                 this.gambar();
@@ -475,6 +536,8 @@ export class AlatLahan {
             this.gambar();
             const cincin = this.titik.map((t) => [Number(t.lng.toFixed(7)), Number(t.lat.toFixed(7))]);
             const g: Polygon = { type: 'Polygon', coordinates: [[...cincin, cincin[0]]] };
+            // onPutar (PetaExplorer -> onLahanPutar di Peta.tsx) ikut memutar zona, akses, dan lift/tangga (putarDesain di lib/putar.ts)
+            // dalam satu langkah undo; tanpa onPutar, kirim biasa.
             if (this.onPutar) this.onPutar(g, derajat, poros);
             else this.kirim();
         });
@@ -484,6 +547,7 @@ export class AlatLahan {
     /** Sisipkan titik sudut di sisi poligon terdekat dari `ll` (hanya bila klik dalam 18 px dari sebuah sisi). Luas tidak berubah. */
     private sisipTitik(ll: L.LatLng): void {
         if (this.terkunci) return;
+        // Dihitung dalam piksel layar (layer point), jadi ambang 18 px terasa sama di semua tingkat zoom.
         const p = this.peta.latLngToLayerPoint(ll);
         let terbaik = { i: -1, x: 0, y: 0, jarak: Infinity };
         this.titik.forEach((a, i) => {
@@ -515,6 +579,7 @@ export class AlatLahan {
         return this.titik.map((t) => L.latLng(t.lat, t.lng));
     }
 
+    /** True bila mode saat ini kotak. */
     get modeKotak(): boolean {
         return this.mode === 'kotak';
     }
@@ -530,6 +595,7 @@ export class AlatLahan {
         }
     }
 
+    /** Tarikan selesai: gambar ulang pegangan di posisi baru dan kirim bentuk final (tarik = false -> hitung penuh). */
     private akhirTarik(): void {
         this.ditarik = false;
         this.gambar();
@@ -550,6 +616,10 @@ export class AlatLahan {
         return L.latLng(b.getNorth(), b.getCenter().lng);
     }
 
+    /**
+     * [ALUR] Kirim lahan ke pemanggil sebagai GeoJSON Polygon: [lng, lat] dibulatkan 7 desimal (≈ 1 cm), cincin ditutup
+     * (titik akhir = titik awal). Lahan belum tertutup atau < 3 titik dikirim sebagai null (tidak ada lahan).
+     */
     private kirim(tarik = false): void {
         if (!this.tertutup || this.titik.length < 3) {
             this.onUbah(null);
@@ -560,6 +630,7 @@ export class AlatLahan {
         this.onUbah({ type: 'Polygon', coordinates: [cincin] }, tarik);
     }
 
+    /** Kembalikan peta ke keadaan semula: lepas event, kelas CSS, zoom klik-ganda, dan semua gambar lahan. */
     private bersihkan(): void {
         this.peta.off('click', this.klik);
         this.peta.off('mousemove', this.gerak);
@@ -575,9 +646,12 @@ export class AlatLahan {
     }
 }
 
+// ===== [BAGIAN] Gaya & geometri bantu isi hasil kapasitas =====
+
 /** Warna tipe unit mengikuti pola TestFit: hijau, biru, ungu. Kamar kos memakai biru. */
 export const WARNA_UNIT: Record<string, string> = { studio: '#2fbf71', '1br': '#4a90e2', '2br': '#7b5cd6', kamar: '#4a90e2' };
 
+/** Tiga varian oranye atap kavling rumah tapak (dipilih dari properti `varian` modulo 3) supaya deretan rumah tidak seragam. */
 const WARNA_ATAP = ['#f2994a', '#e8833a', '#f5b06b'];
 
 /** Gaya isi hasil kapasitas: kavling + jalan (rumah tapak), unit + koridor + taman + parkir (kos/apartemen). */
@@ -625,8 +699,10 @@ function gayaIsi(p: Record<string, unknown>): L.PathOptions {
 
 /** Isi yang tampil satu per satu dan dianimasikan muncul/hilang; sisanya (jalan, koridor, taman, parkir) berganti bentuk saja. */
 const SATUAN_ISI = new Set(['unit', 'kavling', 'slot']);
+/** Lama animasi hilang (ms) sebelum layer benar-benar dilepas; disamakan dengan durasi transisi CSS nr-isi-hilang. */
 const LAMA_HILANG = 280;
 
+/** Satu isi yang sedang tampil: layer Leaflet + data pencocokan (jenis, pusat & luas dalam meter, nomor zona server). */
 type ItemIsi = { layer: L.Polygon; jenis: string; tipe: string; pusat: [number, number]; luas: number; zona: number | null; prop: Record<string, unknown> };
 
 /** Isi hasil yang kena kursor: properti dan bentuknya (untuk bayangan saat digeser). */
@@ -645,6 +721,7 @@ function titikDalam(ll: L.LatLng, latlngs: unknown): boolean {
         else x.forEach(kumpul);
     };
     kumpul(latlngs);
+    // [RUMUS] Ray casting: garis mendatar dari titik ke timur; tiap sisi yang terpotong membalik status dalam/luar.
     let dalam = false;
     for (const c of cincin) {
         for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
@@ -656,6 +733,7 @@ function titikDalam(ll: L.LatLng, latlngs: unknown): boolean {
     return dalam;
 }
 
+/** Titik cincin luar Polygon; untuk MultiPolygon, gabungan titik cincin luar semua bagiannya. Geometri lain = kosong. */
 function cincinLuar(g: Geometry): Position[] {
     if (g.type === 'Polygon') return g.coordinates[0] ?? [];
     if (g.type === 'MultiPolygon') return g.coordinates.flatMap((p) => p[0] ?? []);
@@ -666,6 +744,8 @@ function cincinLuar(g: Geometry): Position[] {
 function ukur(g: Geometry): { pusat: [number, number]; luas: number } {
     const c = cincinLuar(g);
     if (c.length === 0) return { pusat: [0, 0], luas: 0 };
+    // [RUMUS] Derajat -> meter kira-kira: 1° bujur ≈ 111.320 m × cos(lintang), 1° lintang ≈ 110.574 m.
+    // Luas pakai rumus shoelace (|Σ x1·y2 − x2·y1| / 2); pusat = rata-rata titik (bukan sentroid sejati, cukup untuk mencocokkan).
     const kos = Math.cos(((c[0][1] ?? 0) * Math.PI) / 180);
     const m = c.map(([x, y]) => [x * 111320 * kos, y * 110574] as const);
     let luas = 0;
@@ -681,11 +761,13 @@ function ukur(g: Geometry): { pusat: [number, number]; luas: number } {
     return { pusat: [sx / m.length, sy / m.length], luas: Math.abs(luas) / 2 };
 }
 
+/** GeoJSON Polygon/MultiPolygon [lng, lat] -> susunan LatLng Leaflet (kedalaman 1 untuk Polygon, 2 untuk MultiPolygon). */
 function latLngsDari(g: Geometry): L.LatLng[][] | L.LatLng[][][] {
     if (g.type === 'MultiPolygon') return L.GeoJSON.coordsToLatLngs(g.coordinates, 2) as L.LatLng[][][];
     return L.GeoJSON.coordsToLatLngs((g as Polygon).coordinates, 1) as L.LatLng[][];
 }
 
+/** Titik di dalam satu cincin (ray casting genap-ganjil); versi sederhana titikDalam() untuk satu cincin saja. */
 function didalam(t: L.LatLng, poli: L.LatLng[]): boolean {
     let isi = false;
     for (let i = 0, j = poli.length - 1; i < poli.length; j = i++) {
@@ -704,16 +786,30 @@ function didalam(t: L.LatLng, poli: L.LatLng[]): boolean {
 /** Label ringkasan di bawah tepi selatan lahan (di bawah pegangan tengah tepi); tepi atas dipakai pegangan geser lahan. */
 const OPSI_LABEL: L.TooltipOptions = { permanent: true, direction: 'bottom', offset: [0, 14], className: 'nr-lahan-label' };
 
+// ===== [BAGIAN] LapisanKapasitas: isi hasil hitung kapasitas di peta =====
+
+/**
+ * [FR-23] Lapisan isi hasil Uji Lahan (penjelasan lengkap di docblock di atas OPSI_LABEL).
+ * Dibuat sekali oleh PetaExplorer dengan grup layer `grupKapasitas` dan fungsi `label` (teks ringkasan dwibahasa).
+ * Data masuk: perbarui(props.kapasitasLahan) = `geometri_kapasitas` dari respons POST /api/lahan.
+ */
 export class LapisanKapasitas {
     private peta: L.Map;
     private grup: L.LayerGroup;
+    /** Pembuat teks label untuk satu isi (null = tanpa label); diganti saat bahasa berubah. */
     private label: (p: Record<string, unknown>) => string | null;
+    /** Isi yang sedang tampil. */
     private item: ItemIsi[] = [];
+    /** Batas lahan terakhir (tanpa titik penutup), untuk clip-path dan deteksi unit di luar lahan. */
     private batas: L.LatLng[] | null = null;
+    /** Zona yang sedang ditarik pengguna: id server -> cincin barunya. */
     private zonaTarik = new Map<number, L.LatLng[][]>();
+    /** Jenis isi yang disembunyikan dari panel layer (mis. 'slot'). */
     private sembunyiJenis = new Set<string>();
+    /** Nomor zona server yang isinya disembunyikan. */
     private sembunyiZona = new Set<number>();
 
+    /** Clip-path dilepas saat zoom dimulai dan dipasang lagi setelahnya, karena koordinat pane berubah selama animasi zoom. */
     constructor(peta: L.Map, grup: L.LayerGroup, label: (p: Record<string, unknown>) => string | null) {
         this.peta = peta;
         this.grup = grup;
@@ -724,14 +820,25 @@ export class LapisanKapasitas {
         peta.on('zoomend viewreset', this.pasangPotong);
     }
 
+    /** Ganti pembuat label (bahasa antarmuka berubah); berlaku pada perbarui() berikutnya. */
     setLabel(label: (p: Record<string, unknown>) => string | null): void {
         this.label = label;
     }
 
+    /**
+     * [ALUR] Terapkan hasil server baru (FeatureCollection `geometri_kapasitas`) dengan mencocokkan isi lama ke isi baru,
+     * supaya peta tidak berkedip tiap respons datang (selama lahan ditarik, lahan dikirim paling sering tiap 100 ms).
+     * - Isi satuan (unit/kavling/slot): cocok bila jenis sama, pusat bergeser < 1,5 m, dan luas berubah dalam rasio 0,75–1,33.
+     * - Isi lain (jalan, koridor, taman, ...): dicocokkan menurut urutan kemunculan per jenis.
+     * Isi yang cocok dipindah bentuknya (layer dipakai ulang); yang tidak cocok dibuat baru (animasi muncul);
+     * isi lama yang tidak terpakai dihapus dengan animasi hilang.
+     */
     perbarui(fc: FeatureCollection | null | undefined): void {
         const fitur = (fc?.features ?? []).filter((f) => f.geometry && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon'));
+        // `sisa` = isi lama yang belum dipasangkan; yang tersisa di akhir akan dihapus.
         const sisa = new Set(this.item);
         const baru: ItemIsi[] = [];
+        // Antrean isi lama non-satuan per jenis (dipasangkan berurutan dengan isi baru berjenis sama).
         const urutanDasar = new Map<string, ItemIsi[]>();
         for (const it of this.item) {
             if (SATUAN_ISI.has(it.jenis)) continue;
@@ -746,6 +853,8 @@ export class LapisanKapasitas {
             const u = ukur(f.geometry);
             let cocok: ItemIsi | undefined;
             if (SATUAN_ISI.has(jenis)) {
+                // [RUMUS] Cari isi lama sejenis terdekat: jarak pusat < 1,5 m (meter, dari ukur()) dan luas baru 0,75–1,33 × luas lama
+                // (menyusut kurang dari 25% atau membesar kurang dari 33%). Bila ada beberapa, yang pusatnya paling dekat menang.
                 let terbaik = 1.5;
                 for (const it of sisa) {
                     if (it.jenis !== jenis) continue;
@@ -776,6 +885,8 @@ export class LapisanKapasitas {
                 }
                 baru.push({ ...cocok, tipe, pusat: u.pusat, luas: u.luas, zona, prop: p });
             } else {
+                // Isi baru: digambar di pane 'nrLahanIsi' (pane yang dipotong clip-path ke batas lahan), tidak interaktif
+                // karena klik di dalam lahan ditangani AlatLahan lewat PeriksaIsi.
                 const layer = L.polygon(latLngsDari(f.geometry), { ...gaya, pane: 'nrLahanIsi', interactive: false });
                 if (teks) layer.bindTooltip(teks, OPSI_LABEL);
                 layer.addTo(this.grup);
@@ -787,6 +898,7 @@ export class LapisanKapasitas {
 
         for (const it of sisa) this.hapus(it.layer);
         this.item = baru;
+        // Terapkan lagi potongan batas lahan dan status sembunyi ke isi yang baru.
         this.saring(this.batas);
         this.terapkanSembunyi();
     }
@@ -820,6 +932,7 @@ export class LapisanKapasitas {
         this.terapkanSembunyi();
     }
 
+    /** Sembunyikan lewat kelas CSS (layer tetap ada), jadi membuka lagi tidak perlu menggambar ulang. */
     private terapkanSembunyi(): void {
         for (const it of this.item) {
             const sembunyi = this.sembunyiJenis.has(it.jenis) || (it.zona !== null && this.sembunyiZona.has(it.zona));
@@ -857,6 +970,7 @@ export class LapisanKapasitas {
             const el = it.layer.getElement();
             if (!el) continue;
             const zona = it.zona !== null ? this.zonaTarik.get(it.zona) : undefined;
+            // Isi non-satuan di zona yang sedang ditarik disamarkan seluruhnya (bentuknya baru benar setelah server menjawab).
             if (!SATUAN_ISI.has(it.jenis)) {
                 el.classList.toggle('nr-isi-luar', !!zona);
                 continue;
@@ -864,17 +978,20 @@ export class LapisanKapasitas {
             // Titik sudut ditarik 10% ke pusatnya dulu, supaya unit yang tepat menempel batas tidak dianggap keluar.
             const c = it.layer.getBounds().getCenter();
             const titik = cincinPoligon(it.layer).map((t) => L.latLng(c.lat + 0.9 * (t.lat - c.lat), c.lng + 0.9 * (t.lng - c.lng)));
+            // Keluar lahan = ada titik di luar batas lahan; keluar zona = ada titik di luar cincin luar zona atau di dalam lubangnya.
             const keluarLahan = this.batas ? !titik.every((t) => didalam(t, this.batas!)) : false;
             const keluarZona = zona ? !titik.every((t) => didalam(t, zona[0]) && !zona.slice(1).some((lubang) => didalam(t, lubang))) : false;
             el.classList.toggle('nr-isi-luar', keluarLahan || keluarZona);
         }
     }
 
+    /** Hapus semua isi (dengan animasi hilang). */
     kosongkan(): void {
         for (const it of this.item) this.hapus(it.layer);
         this.item = [];
     }
 
+    /** Hapus semua isi, lepas event zoom, dan bersihkan clip-path pane. */
     hancurkan(): void {
         this.kosongkan();
         this.peta.off('zoomstart', this.lepasPotong);
@@ -882,6 +999,7 @@ export class LapisanKapasitas {
         this.lepasPotong();
     }
 
+    /** Lepas satu layer: langsung bila belum punya elemen DOM, selain itu beri kelas animasi hilang lalu lepas setelah LAMA_HILANG ms. */
     private hapus(layer: L.Polygon): void {
         const el = layer.getElement();
         if (!el) {
@@ -905,12 +1023,14 @@ export class LapisanKapasitas {
         pane.style.clipPath = `polygon(${titik.map((p) => `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`).join(', ')})`;
     }
 
+    /** Lepas clip-path pane isi (saat zoom dimulai atau lapisan dihancurkan). */
     private lepasPotong(): void {
         const pane = this.peta.getPane('nrLahanIsi');
         if (pane) pane.style.clipPath = '';
     }
 }
 
+/** Semua titik sebuah layer poligon diratakan jadi satu daftar (cincin luar, lubang, dan bagian multipoligon digabung). */
 function cincinPoligon(layer: L.Polygon): L.LatLng[] {
     const ll = layer.getLatLngs() as unknown[];
     const datar = (x: unknown): L.LatLng[] => (Array.isArray(x) ? x.flatMap(datar) : [x as L.LatLng]);
