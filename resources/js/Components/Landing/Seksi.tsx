@@ -94,7 +94,7 @@ export function HeroLanding({ onMenu }: { onMenu: () => void }) {
                         <span className="ed-baris"><span>{t('Hunian yang cocok', 'A home that fits')}</span></span>
                         <span className="ed-baris"><span>{t('Kota yang terbaca', 'A city you can read')}</span></span>
                     </h1>
-                    <p className="ed-hero__sub">{t('Temukan ruang hidup idealmu dengan analisis data spasial perkotaan yang komprehensif.', 'Find your ideal living space with comprehensive urban spatial data analysis.')}</p>
+                    <p className="ed-hero__sub">{t('Pilih persona gaya hidupmu, jelajahi enam layer data spasial, dan temukan kawasan hunian ideal di Jabodetabek.', 'Pick your lifestyle persona, explore six spatial data layers, and find your ideal living area in Greater Jakarta.')}</p>
                     <div style={{ marginTop: 28 }}>
                         <Link className="ed-btn" href="/peta">
                             {t('Buka Peta Interaktif', 'Open Interactive Map')}
@@ -106,7 +106,7 @@ export function HeroLanding({ onMenu }: { onMenu: () => void }) {
             <div className="ed-marquee" aria-hidden="true">
                 <div className="ed-marquee__jalur">
                     {[0, 1].map((ulang) =>
-                        ['Commute Simulator', 'Visual Explorer', 'Requirement Search', 'Smart Point Inspector'].map((t) => (
+                        ['Commute Simulator', 'Visual Explorer', 'Requirement Search', 'Smart Point Inspector', 'Land Test', 'Home Listings'].map((t) => (
                             <span key={`${ulang}-${t}`} className="ed-marquee__item">
                                 <span>{t}</span>
                                 <img src="/images/sparkle.svg" width={20} height={20} alt="" />
@@ -192,16 +192,16 @@ export function MisiKami() {
     const { t } = useBahasa();
     const misi = [
         t(
-            'Menyediakan integrasi pemetaan data spasial multi-layer (mencakup historis & risiko, ekosistem mikro, inklusivitas, dan mobilitas) yang transparan dan mudah diakses oleh publik.',
-            'Provide integrated multi-layer spatial data mapping (history & risk, micro ecosystem, inclusivity, and mobility) that is transparent and easy for the public to access.',
+            'Menyediakan integrasi pemetaan data spasial multi-layer (mencakup risiko, ekosistem mikro, kualitas udara, inklusivitas, mobilitas, dan proyek masa depan) yang transparan dan mudah diakses oleh publik.',
+            'Provide integrated multi-layer spatial data mapping (risk, micro ecosystem, air quality, inclusivity, mobility, and future projects) that is transparent and easy for the public to access.',
         ),
         t(
-            'Menghadirkan pengalaman pencarian kawasan hunian yang berpusat pada pengguna (user-centric) melalui sistem grading berbasis persona gaya hidup (Commuter, Driver, Social & Vibe, Zen).',
-            'Deliver a user-centric home-area search experience through lifestyle persona grading (Commuter, Driver, Social & Vibe, Zen).',
+            'Menghadirkan pengalaman pencarian kawasan hunian yang berpusat pada pengguna (user-centric) melalui sistem grading berbasis tujuh persona gaya hidup (Commuter, Driver, Social & Vibe, Zen, Family, Wellness, Investor).',
+            'Deliver a user-centric home-area search experience through grading across seven lifestyle personas (Commuter, Driver, Social & Vibe, Zen, Family, Wellness, Investor).',
         ),
         t(
-            'Mendobrak asimetri informasi tata ruang dengan menyajikan alat analitik interaktif, seperti Smart Point Inspector dan Commute Simulator, guna mendukung pengambilan keputusan yang tepat dan berbasis data.',
-            'Break spatial information asymmetry with interactive analytics tools, such as the Smart Point Inspector and Commute Simulator, to support sound, data-driven decisions.',
+            'Mendobrak asimetri informasi tata ruang dengan menyajikan alat analitik interaktif, seperti Smart Point Inspector, Commute Simulator, dan Uji Lahan, guna mendukung pengambilan keputusan yang tepat dan berbasis data.',
+            'Break spatial information asymmetry with interactive analytics tools, such as the Smart Point Inspector, Commute Simulator, and Land Test, to support sound, data-driven decisions.',
         ),
     ];
     return (
@@ -311,6 +311,23 @@ export function KartuFitur({ judul, desc, gambar, video }: { judul: string; desc
             <h3 className="ed-feature__title">{judul}</h3>
             <p className="ed-body">{desc}</p>
         </article>
+    );
+}
+
+/** Fitur pendukung, ringkas: ikon, judul, satu kalimat. Dipasang di bawah tiga kartu fitur utama. */
+export function FiturLain({ butir }: { butir: { ikon: string; judul: string; teks: string }[] }) {
+    return (
+        <div className="ed-fitur-lain">
+            {butir.map((b) => (
+                <div key={b.judul} className="ed-fitur-lain__item">
+                    <span className="ed-fitur-lain__ikon">
+                        <Ikon name={b.ikon} size={22} strokeWidth={1.75} />
+                    </span>
+                    <h3 className="ed-fitur-lain__judul">{b.judul}</h3>
+                    <p className="ed-body">{b.teks}</p>
+                </div>
+            ))}
+        </div>
     );
 }
 

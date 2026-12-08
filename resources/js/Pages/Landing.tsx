@@ -12,6 +12,7 @@ import {
     KartuLangkah,
     KolomFitur,
     KolomLayer,
+    FiturLain,
     MisiKami,
     StripSumberData,
     VisiKami,
@@ -19,7 +20,19 @@ import {
 import { Ikon } from '@/Components/Dasar';
 import { useBahasa } from '@/lib/bahasa';
 import { useScrollReveal } from '@/lib/gerak';
-import { PERSONA } from '@/lib/nalar';
+import { PERSONA, PERSONA_IDS } from '@/lib/nalar';
+import type { Persona } from '@/types';
+
+/** Foto kartu persona. Family, Wellness, dan Investor memakai foto layer yang paling dekat maknanya. */
+const FOTO_PERSONA: Record<Persona, { src: string; posisi?: string }> = {
+    commuter: { src: '/images/landing-page-card-commuter.jpg' },
+    driver: { src: '/images/landing-page-card-driver.jpeg' },
+    social_vibe: { src: '/images/landing-page-card-sosial.jpeg' },
+    zen: { src: '/images/landing-page-card-zen.jpeg', posisi: 'center 85%' },
+    family: { src: '/images/foto-ekosistem-mikro.jpeg', posisi: 'center 80%' },
+    wellness: { src: '/images/foto-inklusivitas.jpeg', posisi: 'center 90%' },
+    investor: { src: '/images/foto-mesin-waktu.jpeg' },
+};
 
 const MENU: [string, string, string][] = [
     ['Visi & Misi', 'Vision & Mission', '#visi'],
@@ -88,32 +101,41 @@ export default function Landing() {
                 <section className="ed-sec" id="persona">
                     <div style={{ textAlign: 'center' }}>
                         <h2 className="ed-title" style={{ fontSize: 64, lineHeight: '61px' }}>
-                            {t('Empat Cara', 'Four Ways')}
+                            {t('Tujuh Cara', 'Seven Ways')}
                             <br />
                             {t('Memandang Suatu Kota.', 'of Seeing a City.')}
                         </h2>
                         <p className="ed-lead-tengah">
                             {t(
-                                'Pilihanmu dapat beririsan. Temukan persona yang paling menggambarkan keseharianmu untuk mendapatkan hasil pencarian hunian terbaik.',
-                                'Your choices can overlap. Find the personas that best describe your daily life to get the best home search results.',
+                                'Pilihanmu dapat beririsan, dan tiap persona bisa diatur rinciannya. Temukan persona yang paling menggambarkan keseharianmu untuk mendapatkan hasil pencarian hunian terbaik.',
+                                'Your choices can overlap, and each persona can be fine-tuned. Find the personas that best describe your daily life to get the best home search results.',
                             )}
                         </p>
                     </div>
-                    <div className="ed-persona-row" data-gerak="kipas">
-                        <KartuFotoPersona indeks={0} jumlah={4} nama="Commuter" desc={t(PERSONA.commuter.desc)} src="/images/landing-page-card-commuter.jpg" />
-                        <KartuFotoPersona indeks={1} jumlah={4} nama="Driver" desc={t(PERSONA.driver.desc)} src="/images/landing-page-card-driver.jpeg" />
-                        <KartuFotoPersona indeks={2} jumlah={4} nama="Social & Vibe" desc={t(PERSONA.social_vibe.desc)} src="/images/landing-page-card-sosial.jpeg" />
-                        <KartuFotoPersona indeks={3} jumlah={4} nama="Zen" desc={t(PERSONA.zen.desc)} src="/images/landing-page-card-zen.jpeg" posisi="center 85%" />
-                    </div>
+                    {[PERSONA_IDS.slice(0, 4), PERSONA_IDS.slice(4)].map((baris, b) => (
+                        <div key={b} className="ed-persona-row" data-gerak="kipas">
+                            {baris.map((id, i) => (
+                                <KartuFotoPersona key={id} indeks={i} jumlah={baris.length} nama={PERSONA[id].label} desc={t(PERSONA[id].desc)} src={FOTO_PERSONA[id].src} posisi={FOTO_PERSONA[id].posisi} />
+                            ))}
+                        </div>
+                    ))}
                 </section>
 
                 <section className="ed-sec" id="fitur">
-                    <JudulSeksi varian="kiri" eyebrow={t('Fitur Utama', 'Key Features')} judul={t('Tiga cara menjelajah.', 'Three ways to explore.')} />
+                    <JudulSeksi varian="kiri" eyebrow={t('Fitur Utama', 'Key Features')} judul={t('Satu peta, banyak cara menjelajah.', 'One map, many ways to explore.')} />
                     <div className="ed-fitur-grid">
                         <KartuFitur judul="Requirement Search" desc={t('Ketik kebutuhanmu, dapatkan tiga kawasan paling cocok lengkap dengan persen kecocokan.', 'Type what you need and get the three best-matching areas with a match percentage.')} gambar="/images/fitur-search.jpg" video="/videos/demo-search.mp4" />
-                        <KartuFitur judul="Smart Point Inspector" desc={t('Klik titik mana pun untuk melihat skor 0–3 bintang per persona dan kesimpulannya.', 'Click any point to see a 0–3 star score per persona and a summary.')} gambar="/images/fitur-inspector.jpg" video="/videos/demo-inspector.mp4" />
-                        <KartuFitur judul="Commute Simulator" desc={t('Bandingkan waktu dan biaya mobil pribadi dengan transportasi umum.', 'Compare the time and cost of driving with public transport.')} gambar="/images/fitur-commute.jpg" video="/videos/demo-commute.mp4" />
+                        <KartuFitur judul="Smart Point Inspector" desc={t('Klik titik mana pun untuk melihat skor 0–3 bintang per persona, kesimpulannya, dan jangkauan jalan kaki atau mobil.', 'Click any point to see a 0–3 star score per persona, a summary, and its walking or driving reach.')} gambar="/images/fitur-inspector.jpg" video="/videos/demo-inspector.mp4" />
+                        <KartuFitur judul="Commute Simulator" desc={t('Bandingkan waktu dan biaya mobil, motor, dan transportasi umum, lengkap dengan tol dan ganjil-genap.', 'Compare the time and cost of car, motorbike, and public transport, including tolls and odd-even rules.')} gambar="/images/fitur-commute.jpg" video="/videos/demo-commute.mp4" />
                     </div>
+                    <FiturLain
+                        butir={[
+                            { ikon: 'pentagon', judul: t('Uji Lahan', 'Land Test'), teks: t('Gambar lahanmu untuk melihat kapasitas bangunan, aturan zonasi, dan kecocokannya, juga dalam 3D di peta.', 'Draw your plot to see building capacity, zoning rules, and suitability, also in 3D on the map.') },
+                            { ikon: 'house', judul: t('Listing Rumah', 'Home Listings'), teks: t('Lihat listing rumah di peta, atau pasang listing dengan lokasi, harga indikatif, dan kontak penjual.', 'Browse home listings on the map, or add one with its location, indicative price, and seller contact.') },
+                            { ikon: 'box', judul: t('Peta 2D, Miring, 3D', '2D, Tilted, 3D Map'), teks: t('Miringkan dan putar peta, atau tampilkan gedung dan medan 3D.', 'Tilt and rotate the map, or show 3D buildings and terrain.') },
+                            { ikon: 'book-open', judul: t('Panduan & Dwibahasa', 'Guide & Bilingual'), teks: t('Panduan interaktif untuk pemula, mode Pro untuk yang sudah mahir, dalam bahasa Indonesia atau Inggris.', 'An interactive guide for newcomers and a Pro mode for experts, in Indonesian or English.') },
+                        ]}
+                    />
                 </section>
 
                 <section className="ed-sec ed-layer-sec" id="layer">
@@ -125,8 +147,8 @@ export default function Landing() {
                         </h2>
                         <p className="ed-body" style={{ marginTop: 24, maxWidth: 420 }}>
                             {t(
-                                'Berbagai data spasial digabungkan menjadi enam layer interaktif untuk memberikan perspektif komprehensif tentang kelayakan hunian, risiko bencana, dan ekosistem di sekitarnya.',
-                                'Diverse spatial data combined into six interactive layers for a comprehensive view of livability, disaster risk, and the surrounding ecosystem.',
+                                'Data spasial terbuka digabungkan menjadi enam layer interaktif: risiko banjir, ekosistem sekitar, kualitas udara, inklusivitas, mobilitas, dan proyek masa depan.',
+                                'Open spatial data combined into six interactive layers: flood risk, the surrounding ecosystem, air quality, inclusivity, mobility, and future projects.',
                             )}
                         </p>
                     </div>
@@ -141,7 +163,7 @@ export default function Landing() {
                                 { judul: t('Ekosistem Mikro', 'Micro Ecosystem'), src: '/images/foto-ekosistem-mikro.jpeg', posisi: 'center 80%', tinggi: 276 },
                                 { judul: t('Mesin Waktu', 'Time Machine'), src: '/images/foto-mesin-waktu.jpeg' },
                                 { judul: t('Kafe & restoran', 'Cafés & restaurants'), lapis: t('Ekosistem Mikro', 'Micro Ecosystem'), src: '/images/landing-page-card-sosial.jpeg', tinggi: 290 },
-                                { judul: t('Rencana kawasan', 'Area plans'), lapis: t('Mesin Waktu', 'Time Machine'), src: '/images/foto-aerial-jakarta.jpg', tinggi: 236 },
+                                { judul: t('Proyek MRT, LRT & tol', 'MRT, LRT & toll projects'), lapis: t('Mesin Waktu', 'Time Machine'), src: '/images/foto-aerial-jakarta.jpg', tinggi: 236 },
                             ],
                             [
                                 { judul: t('Mobilitas & Transit', 'Mobility & Transit'), src: '/images/foto-mobilitas-dan-transit.jpeg', tinggi: 290 },
@@ -171,13 +193,13 @@ export default function Landing() {
                     <div style={{ marginTop: 64 }}>
                         <KartuLangkah
                             langkah={[
-                                { no: '01', judul: t('Kumpulkan', 'Collect'), teks: t('Data publik mentah dihimpun dari OpenStreetMap, InaRISK, dan RDTR DKI.', 'Raw public data is gathered from OpenStreetMap, InaRISK, and the Jakarta RDTR.'), foto: '/images/foto-aerial-jakarta.jpg' },
+                                { no: '01', judul: t('Kumpulkan', 'Collect'), teks: t('Data publik mentah dihimpun dari OpenStreetMap, InaRISK, GTFS transit, satelit PM2.5, dan RDTR DKI.', 'Raw public data is gathered from OpenStreetMap, InaRISK, transit GTFS, PM2.5 satellite data, and the Jakarta RDTR.'), foto: '/images/foto-aerial-jakarta.jpg' },
                                 { no: '02', judul: t('Olah', 'Process'), teks: t('Pembersihan dan penataan struktur data di QGIS menjadi enam layer spasial.', 'Data is cleaned and structured in QGIS into six spatial layers.'), foto: '/images/foto-legalitas-lahan.png' },
-                                { no: '03', judul: t('Hitung', 'Score'), teks: t('Interseksi spasial dan pembobotan skor persona (0–3 bintang).', 'Spatial intersection and persona score weighting (0–3 stars).'), foto: '/images/fitur-inspector.jpg' },
+                                { no: '03', judul: t('Hitung', 'Score'), teks: t('Interseksi spasial dan pembobotan skor tujuh persona (0–3 bintang).', 'Spatial intersection and score weighting for seven personas (0–3 stars).'), foto: '/images/fitur-inspector.jpg' },
                                 {
                                     no: '04',
                                     judul: t('Tampilkan', 'Present'),
-                                    teks: t('Rekomendasi 3 besar, Point Inspector, dan hasil Commute Simulator disajikan.', 'Top 3 recommendations, the Point Inspector, and Commute Simulator results are presented.'),
+                                    teks: t('Rekomendasi 3 besar, Point Inspector, simulator rute, dan Uji Lahan disajikan.', 'Top 3 recommendations, the Point Inspector, the route simulator, and the Land Test are presented.'),
                                     foto: '/images/foto-tahap-tampil.jpeg',
                                 },
                             ]}
